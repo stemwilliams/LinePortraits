@@ -1,0 +1,120 @@
+﻿<Window x:Class="LinePortraits.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Line Portraits" Height="900" Width="1400" MinWidth="900" MinHeight="600"
+        Background="#F3F2EF" AllowDrop="True" Drop="Window_Drop">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+        </Style>
+        <Style x:Key="Header" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,12,0,4"/>
+            <Setter Property="Foreground" Value="#444"/>
+        </Style>
+    </Window.Resources>
+    <Window.InputBindings>
+        <KeyBinding Key="Enter" Modifiers="Ctrl" Command="{x:Static ApplicationCommands.New}"/>
+        <KeyBinding Key="O" Modifiers="Ctrl" Command="{x:Static ApplicationCommands.Open}"/>
+        <KeyBinding Key="S" Modifiers="Ctrl" Command="{x:Static ApplicationCommands.Save}"/>
+    </Window.InputBindings>
+    <Window.CommandBindings>
+        <CommandBinding Command="{x:Static ApplicationCommands.New}" Executed="Generate_Click"/>
+        <CommandBinding Command="{x:Static ApplicationCommands.Open}" Executed="Open_Click"/>
+        <CommandBinding Command="{x:Static ApplicationCommands.Save}" Executed="ExportSvg_Click"/>
+    </Window.CommandBindings>
+
+    <DockPanel>
+        <!-- Status bar -->
+        <Border DockPanel.Dock="Bottom" Background="#E6E4DF" Padding="8,4">
+            <DockPanel>
+                <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="220" Height="12" Minimum="0" Maximum="1"/>
+                <TextBlock x:Name="StatusText" Text="Open a photo to begin (Ctrl+O, or drop a file here)." VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Controls -->
+        <Border DockPanel.Dock="Left" Width="330" Background="White" BorderBrush="#DDD" BorderThickness="0,0,1,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="12">
+                    <WrapPanel>
+                        <Button Content="Open photo…" Click="Open_Click"/>
+                        <Button x:Name="GenerateButton" Content="Generate" Click="Generate_Click" FontWeight="SemiBold" ToolTip="Ctrl+Enter"/>
+                        <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsEnabled="False"/>
+                    </WrapPanel>
+                    <CheckBox x:Name="AutoRegen" Content="Regenerate when a setting changes" IsChecked="True" Margin="0,2,0,0"/>
+
+                    <TextBlock Style="{StaticResource Header}" Text="Seed message"/>
+                    <TextBox x:Name="SeedBox" Text="hello" ToolTip="The same photo with a different message gives a different drawing." TextChanged="SeedBox_TextChanged"/>
+
+                    <TextBlock Style="{StaticResource Header}" Text="Colour"/>
+                    <ComboBox x:Name="ModeBox" SelectionChanged="ModeBox_SelectionChanged">
+                        <ComboBoxItem Content="Mono (one black pen)" IsSelected="True"/>
+                        <ComboBoxItem Content="CMYK (four pens: C, M, Y, K)"/>
+                    </ComboBox>
+
+                    <TextBlock Style="{StaticResource Header}" Text="Importance map"/>
+                    <ComboBox x:Name="ImportanceBox" SelectionChanged="ImportanceBox_SelectionChanged">
+                        <ComboBoxItem Content="Face landmarks (falls back to edges)" IsSelected="True"/>
+                        <ComboBoxItem Content="Edge density"/>
+                        <ComboBoxItem Content="None (pure scribble)"/>
+                        <ComboBoxItem Content="Load greyscale PNG…"/>
+                    </ComboBox>
+                    <TextBlock x:Name="ImportanceInfo" TextWrapping="Wrap" Foreground="#777" FontSize="11" Margin="0,3,0,0"/>
+
+                    <!-- Sliders are generated in code from the parameter list -->
+                    <StackPanel x:Name="ParamPanel"/>
+
+                    <TextBlock Style="{StaticResource Header}" Text="Replay"/>
+                    <WrapPanel>
+                        <Button x:Name="PlayButton" Content="▶ Replay" Click="Play_Click"/>
+                        <Button Content="Show finished" Click="Finish_Click"/>
+                    </WrapPanel>
+                    <DockPanel>
+                        <TextBlock Text="Speed" Width="60" VerticalAlignment="Center"/>
+                        <Slider x:Name="SpeedSlider" Minimum="1" Maximum="5" Value="3" ToolTip="Points drawn per frame (logarithmic)"/>
+                    </DockPanel>
+
+                    <TextBlock Style="{StaticResource Header}" Text="View"/>
+                    <WrapPanel>
+                        <RadioButton x:Name="ViewDrawing" Content="Drawing" IsChecked="True" Margin="0,0,12,0" Checked="View_Changed"/>
+                        <RadioButton x:Name="ViewPhoto" Content="Photo" Margin="0,0,12,0" Checked="View_Changed"/>
+                        <RadioButton x:Name="ViewImportance" Content="Importance overlay" Checked="View_Changed"/>
+                    </WrapPanel>
+
+                    <TextBlock Style="{StaticResource Header}" Text="Output"/>
+                    <WrapPanel>
+                        <Button Content="Export SVG + log…" Click="ExportSvg_Click" ToolTip="Ctrl+S. Writes .svg, .json (seed + settings) and .png"/>
+                        <Button Content="Save preview PNG…" Click="SavePng_Click"/>
+                    </WrapPanel>
+                    <WrapPanel>
+                        <Button Content="Save settings…" Click="SaveSettings_Click"/>
+                        <Button Content="Load settings…" Click="LoadSettings_Click"/>
+                        <Button Content="Defaults" Click="Defaults_Click"/>
+                    </WrapPanel>
+
+                    <TextBlock x:Name="StatsText" TextWrapping="Wrap" Foreground="#555" FontFamily="Consolas" FontSize="11" Margin="0,10,0,0"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Canvas -->
+        <Grid Background="#E9E7E2">
+            <Border Background="White" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.25"/>
+                </Border.Effect>
+                <Image x:Name="MainImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Border>
+            <!-- Thumbnail test: does it still read as that person at postage-stamp size? -->
+            <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,16" Background="White"
+                    BorderBrush="#BBB" BorderThickness="1" Padding="4" ToolTip="Thumbnail test">
+                <StackPanel>
+                    <Image x:Name="ThumbImage" Width="90" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="thumbnail test" FontSize="9" Foreground="#888" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

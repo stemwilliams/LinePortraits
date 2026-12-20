@@ -1,0 +1,80 @@
+﻿using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace LinePortraits.Core;
+
+public enum ColourMode { Mono, Cmyk }
+
+/// <summary>
+/// Every knob the walker exposes. Distances are in working-resolution pixels unless noted.
+/// Log these (plus the seed text) for every plot so good results are reproducible.
+/// </summary>
+public sealed class WalkerSettings
+{
+    // ---- Core walk -------------------------------------------------------------
+    /// <summary>Base step length in px. Dark areas shorten it, light areas lengthen it.</summary>
+    public double BaseStep { get; set; } = 1.6;
+    /// <summary>How much longer steps get in light areas (sweeping runs).</summary>
+    public double LightStepMultiplier { get; set; } = 3.5;
+    /// <summary>Standard deviation of the per-step turn impulse (radians) at full darkness.</summary>
+    public double TurnNoise { get; set; } = 0.28;
+    /// <summary>0..0.99: how much angular velocity carries from one step to the next. Higher = smoother, loopier curves.</summary>
+    public double Momentum { get; set; } = 0.82;
+    /// <summary>Strength of the pull towards nearby un-inked darkness.</summary>
+    public double Attraction { get; set; } = 0.35;
+    /// <summary>Darkness = (1 - value)^gamma. Above 1 pushes ink into the shadows.</summary>
+    public double DarknessGamma { get; set; } = 1.5;
+    /// <summary>Ink amounts below this are treated as paper white (levels). Keeps light skin from being scribbled over.</summary>
+    public double LightCutoff { get; set; } = 0.25;
+    /// <summary>0..1: how quickly turning settles in light areas. High = long, straight sweeps between dark areas.</summary>
+    public double LightDamping { get; set; } = 0.5;
+    /// <summary>
+    /// Tone density. 1 = each pass erases the darkness the physical pen line actually lays down
+    /// (pen width ÷ coverage band width), so the plot's tone matches the photo. Above 1 = darker, more passes.
+    /// </summary>
+    public double Density { get; set; } = 1.0;
+    /// <summary>Radius (px) over which the pen erases darkness from the coverage buffer. Larger = more spread-out line.</summary>
+    public double PenRadius { get; set; } = 2.0;
+    /// <summary>Maximum path length per layer, in multiples of the image's long side.</summary>
+    public double PathLength { get; set; } = 700;
+    /// <summary>Stop a layer when the remaining un-inked darkness falls below this fraction of the start.</summary>
+    public double CompletionThreshold { get; set; } = 0.06;
+
+    // ---- Importance map (face) -------------------------------------------------
+    /// <summary>The legibility dial: 0 = pure scribble, 1 = crisp likeness.</summary>
+    public double ImportanceStrength { get; set; } = 0.6;
+    /// <summary>Target share of path length spent inside the face (importance â‰¥ 0.3).</summary>
+    public double FaceBudget { get; set; } = 0.6;
+    /// <summary>Tendency to follow image edges (eyelids, lips) in important areas.</summary>
+    public double EdgeFollow { get; set; } = 0.45;
+    /// <summary>Minimum diameter (mm on paper) of the white spot kept at each detected catchlight. 0 = exact size.</summary>
+    public double CatchlightMm { get; set; } = 1.2;
+
+    // ---- Colour ---------------------------------------------------------------
+    public ColourMode Mode { get; set; } = ColourMode.Mono;
+    /// <summary>0..1: how much grey is moved from C, M, Y into K.</summary>
+    public double BlackGeneration { get; set; } = 0.8;
+    /// <summary>Random per-layer variation of the walk parameters in CMYK mode (0 = identical).</summary>
+    public double LayerVariation { get; set; } = 0.12;
+
+    // ---- Resolution & output ----------------------------------------------------
+    /// <summary>Long side of the working image in px.</summary>
+    public int WorkingSize { get; set; } = 700;
+    /// <summary>Physical pen line width in mm (used by the preview and SVG).</summary>
+    public double PenWidthMm { get; set; } = 0.35;
+    public double PaperWidthMm { get; set; } = 210;
+    public double PaperHeightMm { get; set; } = 297;
+    public double MarginMm { get; set; } = 15;
+
+    public WalkerSettings Clone() => (WalkerSettings)MemberwiseClone();
+
+    static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+    public static WalkerSettings FromJson(string json) => JsonSerializer.Deserialize<WalkerSettings>(json, Json) ?? new();
+    public static JsonSerializerOptions JsonOptions => Json;
+}

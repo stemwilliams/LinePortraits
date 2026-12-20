@@ -1,0 +1,236 @@
+﻿using LinePortraits.Core;
+using OpenCvSharp;
+using OpenCvSharp.Face;
+
+namespace LinePortraits.Vision;
+
+/// <summary>Result of face analysis: the importance map plus landmarks for the overlay.</summary>
+public sealed class FaceAnalysis
+{
+    public required ImportanceMap Map { get; init; }
+    public Point2f[] Landmarks { get; init; } = [];
+    public Rect? FaceRect { get; init; }
+    public string Message { get; init; } = "";
+}
+
+/// <summary>
+/// Builds the face importance map from 68 iBUG landmarks (Haar cascade + FacemarkLBF).
+/// Each region is drawn as its own layer, blurred, and combined with a per-pixel MAX so the small
+/// eye regions keep their peak near 1.0. Blur sigmas scale with eye width (independent of photo size).
+///
+/// Model files go in a "models" folder next to the executable:
+///   haarcascade_frontalface_alt2.xml   (OpenCV repo, data/haarcascades)
+///   lbfmodel.yaml                      (pre-trained LBF 68-point model, ~54 MB)
+/// </summary>
+public static class FaceImportance
+{
+    public static string ModelsFolder => System.IO.Path.Combine(AppContext.BaseDirectory, "models");
+    public static string CascadePath => System.IO.Path.Combine(ModelsFolder, "haarcascade_frontalface_alt2.xml");
+    public static string LbfPath => System.IO.Path.Combine(ModelsFolder, "lbfmodel.yaml");
+    public static bool ModelsAvailable => File.Exists(CascadePath) && File.Exists(LbfPath);
+
+    static FacemarkLBF? _facemark;
+    static readonly object Gate = new();
+
+    /// <summary>
+    /// Face map if the models are present and a face is found; otherwise the edge-density fallback.
+    /// </summary>
+    public static FaceAnalysis Analyse(LoadedImage img)
+    {
+        if (!ModelsAvailable)
+            return Fallback(img, $"Face models not found in {ModelsFolder} â€“ using edge density.");
+
+        using var grey = img.Bgr.CvtColor(ColorConversionCodes.BGR2GRAY);
+        int W = img.Width, H = img.Height;
+
+        using var cascade = new CascadeClassifier(CascadePath);
+        using var eq = new Mat();
+        Cv2.EqualizeHist(grey, eq);
+        var faces = cascade.DetectMultiScale(eq, 1.1, 5, HaarDetectionTypes.ScaleImage, new Size(W / 10, W / 10));
+        if (faces.Length == 0)
+            return Fallback(img, "No face found â€“ using edge density.");
+        var face = faces.OrderByDescending(r => r.Width * r.Height).First();
+
+        Point2f[] p;
+        lock (Gate)
+        {
+            if (_facemark is null)
+            {
+                _facemark = FacemarkLBF.Create();
+                _facemark.LoadModel(LbfPath);
+            }
+            using var facesMat = InputArray.Create(new[] { face });
+            if (!_facemark.Fit(img.Bgr, facesMat, out Point2f[][] all) || all.Length == 0 || all[0].Length < 68)
+                return Fallback(img, "Landmark fit failed â€“ using edge density.");
+            p = all[0];
+        }
+
+        var map = Build(img, grey, p);
+        return new FaceAnalysis { Map = map, Landmarks = p, FaceRect = face, Message = "Face found: 68 landmarks." };
+    }
+
+    static FaceAnalysis Fallback(LoadedImage img, string message) => new()
+    {
+        Map = ImportanceMap.EdgeDensity(img.Source.Luminance()),
+        Message = message,
+    };
+
+    static ImportanceMap Build(LoadedImage img, Mat grey, Point2f[] p)
+    {
+        int W = img.Width, H = img.Height;
+        Point[] Pts(int a, int b) => p[a..(b + 1)].Select(q => new Point((int)q.X, (int)q.Y)).ToArray();
+        var jaw = Pts(0, 16);
+        var browL = Pts(17, 21);
+        var browR = Pts(22, 26);
+        var nose = Pts(27, 35);
+        var eyeL = Pts(36, 41);
+        var eyeR = Pts(42, 47);
+        var mouthOut = Pts(48, 59);
+
+        double eyeWidth = Math.Max(4, Math.Abs(p[39].X - p[36].X));
+
+        // Forehead: the 68 points stop at the brows, so lift the brow line to close the oval.
+        double lift = (p[30].Y - (p[19].Y + p[24].Y) / 2) * 0.9;
+        var forehead = p[17..27].Reverse().Select(q => new Point((int)q.X, (int)(q.Y - lift))).ToArray();
+        var oval = jaw.Concat(forehead).ToArray();
+
+        using var importance = new Mat(H, W, MatType.CV_32FC1, Scalar.All(0.05)); // background
+        var white = Scalar.All(255);
+        int thick = Math.Max(2, (int)(eyeWidth * 0.35));
+
+        void Layer(Action<Mat> draw, double weight, double sigma)
+        {
+            using var m = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+            draw(m);
+            Cv2.GaussianBlur(m, m, new Size(0, 0), sigma);
+            using var scaled = new Mat();
+            m.ConvertTo(scaled, MatType.CV_32FC1, weight / 255.0);
+            Cv2.Max(importance, scaled, importance);
+        }
+
+        Layer(m => Cv2.FillPoly(m, new[] { oval }, white), 0.40, eyeWidth * 0.8);
+        Layer(m => Cv2.Polylines(m, new[] { browL, browR }, false, white, thick), 0.70, eyeWidth * 0.25);
+        Layer(m => Cv2.Polylines(m, new[] { nose }, false, white, thick), 0.70, eyeWidth * 0.25);
+        Layer(m => Cv2.FillPoly(m, new[] { mouthOut }, white), 0.80, eyeWidth * 0.25);
+        Layer(m =>
+        {
+            Cv2.FillPoly(m, new[] { eyeL, eyeR }, white);
+            Cv2.Polylines(m, new[] { eyeL, eyeR }, true, white, thick); // grow beyond the lid line
+        }, 1.00, eyeWidth * 0.2);
+
+        // Blurred 8-bit layers peak a little under their weight; stretch so the eyes reach ~1.
+        Cv2.MinMaxLoc(importance, out _, out double maxVal);
+        if (maxVal > 0.2) importance.ConvertTo(importance, MatType.CV_32FC1, 1.0 / maxVal);
+
+        // Catchlights stay un-inked. The walker also steers its line around them.
+        using var protect = Catchlights(grey, [eyeL, eyeR], eyeWidth);
+        using var protectF = new Mat();
+        protect.ConvertTo(protectF, MatType.CV_32FC1, 1 / 255.0);
+
+        return new ImportanceMap(
+            new Raster(W, H, MatBytes.GetFloats(importance)),
+            new Raster(W, H, MatBytes.GetFloats(protectF)),
+            "face-landmarks");
+    }
+
+    /// <summary>
+    /// Find the catchlight in each eye: a small spot that is bright relative to its surroundings.
+    /// A white top-hat (image âˆ’ opening) keeps features smaller than the kernel, so the large bright
+    /// sclera drops out while the specular highlight on the iris remains. Per eye, the strongest compact
+    /// blob is kept if it stands out clearly; eyes without a highlight get nothing (nothing is invented).
+    /// </summary>
+    public static Mat Catchlights(Mat grey, Point[][] eyes, double eyeWidth)
+    {
+        var result = new Mat(grey.Rows, grey.Cols, MatType.CV_8UC1, Scalar.All(0));
+        int k = Math.Max(3, (int)(eyeWidth * 0.3) | 1);
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(k, k));
+        using var tophat = new Mat();
+        Cv2.MorphologyEx(grey, tophat, MorphTypes.TopHat, kernel);
+        double maxArea = eyeWidth * eyeWidth * 0.06;
+
+        foreach (var eye in eyes)
+        {
+            using var mask = new Mat(grey.Rows, grey.Cols, MatType.CV_8UC1, Scalar.All(0));
+            Cv2.FillPoly(mask, new[] { eye }, Scalar.All(255));
+            Cv2.MinMaxLoc(tophat, out _, out double peak, out _, out _, mask);
+            if (peak < 14) continue; // no highlight that stands out
+
+            using var cand = new Mat();
+            Cv2.Threshold(tophat, cand, Math.Max(10, peak * 0.55), 255, ThresholdTypes.Binary);
+            Cv2.BitwiseAnd(cand, mask, cand);
+
+            using var labels = new Mat(); using var stats = new Mat(); using var cents = new Mat();
+            int n = Cv2.ConnectedComponentsWithStats(cand, labels, stats, cents);
+            int best = -1; double bestScore = 0;
+            for (int i = 1; i < n; i++)
+            {
+                int area = stats.At<int>(i, (int)ConnectedComponentsTypes.Area);
+                if (area > maxArea) continue;
+                using var blob = new Mat();
+                Cv2.Compare(labels, Scalar.All(i), blob, CmpTypes.EQ);
+                Cv2.MinMaxLoc(tophat, out _, out double blobPeak, out _, out _, blob);
+                if (blobPeak > bestScore) { bestScore = blobPeak; best = i; }
+            }
+            if (best < 0) continue;
+            using var keep = new Mat();
+            Cv2.Compare(labels, Scalar.All(best), keep, CmpTypes.EQ);
+            Cv2.BitwiseOr(result, keep, result);
+        }
+        return result;
+    }
+
+    /// <summary>Load a greyscale PNG (0..255 = w 0..1) and resize it to the working image.</summary>
+    public static ImportanceMap FromPng(string path, int width, int height)
+    {
+        using var raw = Cv2.ImDecode(File.ReadAllBytes(path), ImreadModes.Grayscale);
+        if (raw.Empty()) throw new InvalidOperationException($"Could not read importance map: {path}");
+        using var resized = new Mat();
+        Cv2.Resize(raw, resized, new Size(width, height), 0, 0, InterpolationFlags.Area);
+        using var f = new Mat();
+        resized.ConvertTo(f, MatType.CV_32FC1, 1 / 255.0);
+        return new ImportanceMap(new Raster(width, height, MatBytes.GetFloats(f)), null, "png:" + System.IO.Path.GetFileName(path));
+    }
+}
+
+/// <summary>Debug overlays and PNG output.</summary>
+public static class Overlays
+{
+    /// <summary>Inferno heat map of the importance over the photo, with landmark dots (BGRA32).</summary>
+    public static byte[] ImportanceOverlay(LoadedImage img, ImportanceMap map, Point2f[] landmarks)
+    {
+        int W = img.Width, H = img.Height;
+        using var f = new Mat(H, W, MatType.CV_32FC1);
+        System.Runtime.InteropServices.Marshal.Copy(map.Weight.Data, 0, f.Data, map.Weight.Data.Length);
+        using var g8 = new Mat();
+        f.ConvertTo(g8, MatType.CV_8UC1, 255);
+        using var heat = new Mat();
+        Cv2.ApplyColorMap(g8, heat, ColormapTypes.Inferno);
+        using var overlay = new Mat();
+        Cv2.AddWeighted(img.Bgr, 0.55, heat, 0.45, 0, overlay);
+        if (map.Protect is { } prot)
+        {
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                    if (prot[x, y] > 0.5f) overlay.Set(y, x, new Vec3b(255, 255, 0));
+        }
+        foreach (var q in landmarks) Cv2.Circle(overlay, new Point((int)q.X, (int)q.Y), Math.Max(1, W / 400), new Scalar(0, 255, 0), -1);
+        using var bgra = overlay.CvtColor(ColorConversionCodes.BGR2BGRA);
+        return MatBytes.Get(bgra);
+    }
+
+    public static void SaveImportancePng(ImportanceMap map, string path)
+    {
+        using var f = new Mat(map.Weight.Height, map.Weight.Width, MatType.CV_32FC1);
+        System.Runtime.InteropServices.Marshal.Copy(map.Weight.Data, 0, f.Data, map.Weight.Data.Length);
+        using var g8 = new Mat();
+        f.ConvertTo(g8, MatType.CV_8UC1, 255);
+        Cv2.ImWrite(path, g8);
+    }
+
+    public static void SaveBgra(byte[] bgra, int width, int height, string path)
+    {
+        using var m = new Mat(height, width, MatType.CV_8UC4);
+        System.Runtime.InteropServices.Marshal.Copy(bgra, 0, m.Data, bgra.Length);
+        Cv2.ImWrite(path, m);
+    }
+}

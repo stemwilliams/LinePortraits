@@ -1,0 +1,106 @@
+﻿using System.Diagnostics;
+using System.Globalization;
+using LinePortraits.Core;
+using LinePortraits.Vision;
+
+// Batch / reproducible renders without the UI.
+// Writes <out>.svg, <out>.png (preview), <out>.json (plot log) and <out>_importance.png.
+
+if (args.Length == 0 || args[0] is "-h" or "--help")
+{
+    Console.WriteLine("""
+        Usage: LinePortraits.Cli <photo> [options]
+          --seed "text"         message the drawing is seeded from (default: file name)
+          --mode mono|cmyk      default mono
+          --settings file.json  walker settings (as saved by the app); later options override it
+          --importance X        face (default) | edges | none | path to a greyscale PNG
+          --strength 0..1       legibility dial
+          --out name            output base name (default: <photo>_line)
+          --scale n             preview pixels per working pixel (default 2)
+        """);
+    return 1;
+}
+
+string photo = args[0];
+string seedText = Path.GetFileNameWithoutExtension(photo);
+string importanceArg = "face";
+string outBase = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(photo))!, Path.GetFileNameWithoutExtension(photo) + "_line");
+double scale = 2;
+var settings = new WalkerSettings();
+
+for (int i = 1; i < args.Length; i++)
+{
+    string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"Missing value after {args[i]}");
+    switch (args[i])
+    {
+        case "--seed": seedText = Next(); break;
+        case "--mode": settings.Mode = Enum.Parse<ColourMode>(Next(), ignoreCase: true); break;
+        case "--settings": settings = WalkerSettings.FromJson(File.ReadAllText(Next())); break;
+        case "--importance": importanceArg = Next(); break;
+        case "--strength": settings.ImportanceStrength = double.Parse(Next(), CultureInfo.InvariantCulture); break;
+        case "--out": outBase = Next(); break;
+        case "--scale": scale = double.Parse(Next(), CultureInfo.InvariantCulture); break;
+        default: Console.Error.WriteLine($"Unknown option {args[i]}"); return 1;
+    }
+}
+
+var sw = Stopwatch.StartNew();
+using var img = ImageLoader.Load(photo, settings.WorkingSize);
+Console.WriteLine($"Loaded {photo} at {img.Width}x{img.Height}");
+
+ImportanceMap importance;
+switch (importanceArg.ToLowerInvariant())
+{
+    case "none": importance = ImportanceMap.Uniform(img.Width, img.Height); break;
+    case "edges": importance = ImportanceMap.EdgeDensity(img.Source.Luminance()); break;
+    case "face":
+        var fa = FaceImportance.Analyse(img);
+        Console.WriteLine(fa.Message);
+        importance = fa.Map;
+        break;
+    default: importance = FaceImportance.FromPng(importanceArg, img.Width, img.Height); break;
+}
+if (importance.Source != "none") Overlays.SaveImportancePng(importance, outBase + "_importance.png");
+if (importance.Protect is { } prot)
+    Console.WriteLine($"Catchlights: {prot.Data.Count(v => v > 0.5f)} protected pixels");
+
+int lastPct = -1;
+var drawing = PortraitGenerator.Generate(img.Source, importance, settings, seedText, photo,
+    new ConsoleProgress(p =>
+    {
+        int pct = (int)(100 * (p.layer + Math.Min(1, p.f)) / p.layers);
+        if (pct != lastPct && pct % 10 == 0) { lastPct = pct; Console.Write($"{pct}% "); }
+    }));
+Console.WriteLine();
+
+if (importance.Protect is { } pr && pr.Data.Any(v => v > 0.5f))
+{
+    // Verify: how many line samples land on a catchlight pixel?
+    int hits = 0;
+    foreach (var l in drawing.Layers)
+        for (int i = 1; i < l.Points.Count; i++)
+            for (int k = 0; k <= 4; k++)
+            {
+                var q = System.Numerics.Vector2.Lerp(l.Points[i - 1], l.Points[i], k / 4f);
+                if (pr.At(q.X, q.Y) > 0.5f) hits++;
+            }
+    Console.WriteLine($"Line samples on catchlights: {hits}");
+}
+
+foreach (var l in drawing.Layers)
+    Console.WriteLine($"  {l.Ink.Name,-8} points {l.Points.Count,8:N0}  length {l.LengthPx,10:N0}px  completion {l.Completion:P0}  face share {l.FaceShare:P0}");
+
+File.WriteAllText(outBase + ".svg", SvgExporter.ToSvg(drawing));
+File.WriteAllText(outBase + ".json", drawing.ToLogJson());
+var r = InkRenderer.ForDrawing(drawing, scale);
+r.DrawAll(drawing);
+var buf = new byte[r.Width * r.Height * 4];
+r.CopyToBgra(buf);
+Overlays.SaveBgra(buf, r.Width, r.Height, outBase + ".png");
+Console.WriteLine($"Wrote {outBase}.svg/.png/.json in {sw.Elapsed.TotalSeconds:F1}s");
+return 0;
+
+sealed class ConsoleProgress(Action<(int layer, int layers, double f)> a) : IProgress<(int layer, int layers, double f)>
+{
+    public void Report((int layer, int layers, double f) value) => a(value);
+}
