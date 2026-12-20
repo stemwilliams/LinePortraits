@@ -28,6 +28,7 @@ public partial class MainWindow : Window
         new("Walk", nameof(WalkerSettings.Momentum), "Momentum", 0, 0.98, "How long a turn persists. Higher = rounder, loopier curves."),
         new("Walk", nameof(WalkerSettings.LightDamping), "Light damping", 0, 0.95, "How quickly turning settles in light areas. Higher = straighter sweeps."),
         new("Walk", nameof(WalkerSettings.Attraction), "Attraction", 0, 1.5, "Pull towards nearby un-inked darkness."),
+        new("Walk", nameof(WalkerSettings.Containment), "Containment", 0, 1, "Turn back at the edge of a dark area instead of looping out over it. Keeps pupils from spreading into blobs."),
 
         new("Tone", nameof(WalkerSettings.DarknessGamma), "Darkness gamma", 0.5, 3, "Above 1 pushes ink into the shadows."),
         new("Tone", nameof(WalkerSettings.LightCutoff), "Light cutoff", 0, 0.7, "Tones lighter than this are left as paper."),

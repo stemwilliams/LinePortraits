@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 
 namespace LinePortraits.Core;
 
@@ -9,8 +9,10 @@ public sealed class InkLayer
     public required List<Vector2> Points { get; init; }
     /// <summary>Fraction of the layer's darkness that was inked (0..1).</summary>
     public double Completion { get; init; }
-    /// <summary>Fraction of path length spent inside the face (importance ≥ 0.3).</summary>
+    /// <summary>Fraction of path length spent inside the face (importance â‰¥ 0.3).</summary>
     public double FaceShare { get; init; }
+    /// <summary>The face budget this pen aimed for (setting capped by its darkness share in the face).</summary>
+    public double FaceBudget { get; init; }
     public double LengthPx { get; init; }
     public int Seed { get; init; }
 }
@@ -21,7 +23,7 @@ public sealed class InkLayer
 /// Per step:
 ///   demand d = max(0, darkness - coverage)          (coverage = ink already laid down)
 ///   w        = importance * strength
-///   step     = baseStep * lerp(lightMult, 0.6, √d) * lerp(1, 0.35, w)
+///   step     = baseStep * lerp(lightMult, 0.6, âˆšd) * lerp(1, 0.35, w)
 ///   turn     = momentum-smoothed Gaussian noise, scaled by darkness and by lerp(1, 0.5, w)
 ///   steer    : towards un-inked darkness ahead, along image edges in important areas,
 ///              towards a "where next" target when the local area is used up
@@ -49,6 +51,18 @@ public sealed class Walker
     /// <summary>Catchlights grown by half the pen width: the line itself may not enter.</summary>
     readonly bool[]? _noGo;
     public int ProtectedPixels { get; }
+    readonly List<Vector2> _catchlights = [];
+    /// <summary>Squared radius around a catchlight where edge following is off (its edge would make the line orbit it).</summary>
+    readonly double _quietR2;
+
+    bool NearCatchlight(double x, double y)
+    {
+        foreach (var c in _catchlights)
+            if ((c.X - x) * (c.X - x) + (c.Y - y) * (c.Y - y) < _quietR2) return true;
+        return false;
+    }
+    /// <summary>Face budget actually used: the setting, capped by this pen's darkness share in the face.</summary>
+    public double EffectiveFaceBudget { get; }
 
     /// <summary>Darkness one pass erases: the fraction of the coverage band the physical pen line covers.</summary>
     public static double InkPerPass(WalkerSettings s, int w, int h)
@@ -93,6 +107,7 @@ public sealed class Walker
                 {
                     if (prot.Data[y * _w + x] <= 0.5f) continue;
                     ProtectedPixels++;
+                    _catchlights.Add(new Vector2(x + 0.5f, y + 0.5f));
                     for (int dy = -g; dy <= g; dy++)
                         for (int dx = -g; dx <= g; dx++)
                         {
@@ -105,6 +120,7 @@ public sealed class Walker
                         }
                 }
             if (ProtectedPixels == 0) _noGo = null;
+            _quietR2 = Math.Pow(grow + 4 * settings.PenRadius, 2);
         }
 
         _cw = (_w + Cell - 1) / Cell; _ch = (_h + Cell - 1) / Cell;
@@ -114,6 +130,21 @@ public sealed class Walker
                 _cellDemand[(y / Cell) * _cw + x / Cell] += _dark[y * _w + x];
         foreach (var c in _cellDemand) _initial += c;
         _remaining = _initial;
+
+        // A pen can only spend as much of its line in the face as its darkness there justifies.
+        // Without this cap, a pen whose face darkness is just the pupils (CMYK black) keeps
+        // returning to them to meet the budget, piling ink into blobs.
+        if (_hasImportance && _initial > 0)
+        {
+            double faceDark = 0;
+            for (int i = 0; i < _dark.Length; i++)
+                if (_imp.Data[i] >= FaceThreshold) faceDark += _dark[i];
+            double share = faceDark / _initial;
+            EffectiveFaceBudget = Math.Clamp(
+                Math.Min(settings.FaceBudget, share * (1 + 2 * Math.Clamp(settings.ImportanceStrength, 0, 1))),
+                0.01, 0.99);
+        }
+        else EffectiveFaceBudget = settings.FaceBudget;
     }
 
     float DemandAt(double x, double y)
@@ -140,7 +171,7 @@ public sealed class Walker
         var start = ChooseTarget(new Vector2(_w / 2f, _h / 2f), 0, 0, strength, s) ?? new Vector2(_w / 2f, _h / 2f);
         double px = start.X, py = start.Y;
         double heading = _rng.Range(0, 2 * Math.PI);
-        double angVel = 0;
+        double angVel = 0, spin = 0;
         points.Add(new Vector2((float)px, (float)py));
 
         Vector2? target = null;
@@ -176,7 +207,10 @@ public sealed class Walker
             if (target is { } t)
             {
                 double dist = Math.Sqrt((t.X - px) * (t.X - px) + (t.Y - py) * (t.Y - py));
-                if (dist < 3 * s.BaseStep + s.PenRadius || (d > 0.25f && stepsOnTarget > 4) || ++stepsOnTarget > targetBudget)
+                if (dist < 3 * s.BaseStep + s.PenRadius
+                    || (d > 0.25f && stepsOnTarget > 4)
+                    || (dist < probeR && DemandAt(t.X, t.Y) < 0.04f) // arrived somewhere already used up
+                    || ++stepsOnTarget > targetBudget)
                     target = null;
             }
 
@@ -187,7 +221,16 @@ public sealed class Walker
             // Light areas: let the spin die away so the line sweeps instead of curling.
             double damp = travelling ? 0.5 : Lerp(1 - Math.Clamp(s.LightDamping, 0, 0.95), 1, sd);
             angVel = momentum * damp * angVel + _rng.Gaussian() * noiseSd;
-            angVel = Math.Clamp(angVel, -0.6, 0.6); // higher lets the line spin in tight rings
+
+            // Step: short in darkness and important areas, long in light areas.
+            double stepLen = s.BaseStep * Lerp(s.LightStepMultiplier, 0.6, Math.Sqrt(Math.Min(1, d * 1.5))) * Lerp(1, 0.35, w);
+
+            // No circle tighter than the minimum radius.
+            double maxTurn = Math.Min(0.6, stepLen / (1.5 * s.PenRadius));
+            angVel = Math.Clamp(angVel, -maxTurn, maxTurn);
+            // No repeated laps: once the line has curled about one full turn, reverse the curl (an S-bend).
+            spin = spin * 0.97 + angVel;
+            if (Math.Abs(spin) > 1.6 * Math.PI) { angVel = -0.5 * angVel; spin = 0; }
             heading += angVel;
 
             // ---- Attraction: probe ahead for un-inked darkness.
@@ -205,18 +248,42 @@ public sealed class Walker
                 heading = TurnToward(heading, Math.Atan2(gys, gxs), amt);
             }
 
+            // ---- Containment: inside a dark area that still needs ink, don't step out over its edge.
+            // A loop that swings out of a small dark feature (a pupil) and back inks the lighter skin
+            // around it, so the feature spreads into a blob. Turn back inside instead (a hairpin).
+            if (s.Containment > 0 && d > 0.12f)
+            {
+                double reach = stepLen + s.PenRadius;
+                float ahead = DemandAt(px + reach * Math.Cos(heading), py + reach * Math.Sin(heading));
+                if (ahead < 0.35f * d)
+                {
+                    double bestA = heading; float bestD = ahead;
+                    for (int k = 1; k < 12; k++)
+                    {
+                        double a = heading + k * (Math.PI / 6);
+                        float dk = DemandAt(px + reach * Math.Cos(a), py + reach * Math.Sin(a));
+                        if (dk > bestD) { bestD = dk; bestA = a; }
+                    }
+                    if (bestD > 0.5f * d)
+                    {
+                        heading = TurnToward(heading, bestA, Math.Clamp(s.Containment, 0, 1));
+                        angVel *= 1 - s.Containment;
+                    }
+                }
+            }
+
             // ---- Target pull (sweeping runs through light areas).
             if (target is { } tg)
                 heading = TurnToward(heading, Math.Atan2(tg.Y - py, tg.X - px), d < 0.04f ? 0.35 : 0.1);
 
             // ---- Edge following in important areas: align with the edge tangent.
-            if (s.EdgeFollow > 0 && w > 0.05)
+            if (s.EdgeFollow > 0 && w > 0.05 && !NearCatchlight(px, py))
             {
                 double ex = _gx.Sample(px, py), ey = _gy.Sample(px, py);
                 double mag = Math.Sqrt(ex * ex + ey * ey);
                 if (mag > 1e-3)
                 {
-                    double tang = Math.Atan2(ex, -ey); // gradient rotated 90°
+                    double tang = Math.Atan2(ex, -ey); // gradient rotated 90Â°
                     if (Math.Abs(AngleDiff(tang, heading)) > Math.PI / 2) tang += Math.PI;
                     heading = TurnToward(heading, tang, Math.Min(0.6, s.EdgeFollow * w * Math.Min(1, mag * 10)));
                 }
@@ -227,8 +294,6 @@ public sealed class Walker
             if (edgeDist < margin)
                 heading = TurnToward(heading, Math.Atan2(_h / 2.0 - py, _w / 2.0 - px), 0.35 * (1 - edgeDist / margin));
 
-            // ---- Step: short in darkness and important areas, long in light areas.
-            double stepLen = s.BaseStep * Lerp(s.LightStepMultiplier, 0.6, Math.Sqrt(Math.Min(1, d * 1.5))) * Lerp(1, 0.35, w);
             // Catchlights: if this step would cross one, swing the heading until the path is clear.
             if (_noGo is not null && !_noGo[(int)py * _w + (int)px] && Blocked(px, py, heading, stepLen))
             {
@@ -241,6 +306,7 @@ public sealed class Walker
                 }
                 if (!found) heading += Math.PI;
                 angVel = 0;
+                target = null; // whatever we were heading for is behind a catchlight: choose again
             }
 
             double nx = px + stepLen * Math.Cos(heading);
@@ -265,6 +331,7 @@ public sealed class Walker
             Points = points,
             Completion = 1 - _remaining / Math.Max(1e-9, _initial),
             FaceShare = len > 0 ? faceLen / len : 0,
+            FaceBudget = EffectiveFaceBudget,
             LengthPx = len,
             Seed = seed,
         };
@@ -290,8 +357,11 @@ public sealed class Walker
         int n = Math.Max(1, (int)Math.Ceiling(len / spacing));
         double realSpacing = len / n;
         if (len < 1e-6) realSpacing = spacing;
-        // Average falloff along a chord through the centre is 2/3, hence the 0.67.
-        float amt = (float)(inkPerPass * realSpacing / (2 * r * 0.67));
+        // Normalise so one pass erases, integrated across the band, exactly the pen line's area:
+        // stamps of (1 - d²/r²) every `spacing` integrate across the band to (amt/spacing)·πr²/2,
+        // and that must equal inkPerPass·2r. (An earlier centre-line-only normalisation erased
+        // ~59% of that, so every pen drew ~1.7× too many passes and dense spots went solid.)
+        float amt = (float)(inkPerPass * realSpacing * 4 / (Math.PI * r));
         int ri = (int)Math.Ceiling(r);
         double r2 = r * r;
 
@@ -309,7 +379,10 @@ public sealed class Walker
                     if (q >= 1) continue;
                     int i = yy * _w + xx;
                     float before = Math.Max(0, _dark[i] - _cov[i]);
-                    _cov[i] = Math.Min(1.5f, _cov[i] + amt * (float)(1 - q));
+                    // Overlapping passes saturate like real ink: a new pass only darkens what's still
+                    // white, so reaching deep darks takes proportionally more passes.
+                    float a = Math.Min(1f, amt * (float)(1 - q));
+                    _cov[i] = 1 - (1 - _cov[i]) * (1 - a);
                     float after = Math.Max(0, _dark[i] - _cov[i]);
                     float erased = before - after;
                     if (erased > 0)
@@ -330,7 +403,7 @@ public sealed class Walker
     {
         double L = Math.Max(_w, _h);
         double faceFrac = len > 0 ? faceLen / len : 0;
-        double budget = Math.Clamp(s.FaceBudget, 0.01, 0.99);
+        double budget = EffectiveFaceBudget;
         bool useBudget = _hasImportance && len > 0.5 * L;
         double underFace = useBudget ? Math.Clamp((budget - faceFrac) / budget, 0, 1) : 0;
         double overFace = useBudget ? Math.Clamp((faceFrac - budget) / (1 - budget), 0, 1) : 0;
@@ -370,8 +443,18 @@ public sealed class Walker
             pick -= scores[c];
             if (pick <= 0)
             {
-                double x = (c % _cw + _rng.Next()) * Cell, y = (c / _cw + _rng.Next()) * Cell;
-                return new Vector2((float)Math.Min(x, _w - 1), (float)Math.Min(y, _h - 1));
+                // Aim at the darkest reachable pixel of a few samples in the cell; never inside a
+                // catchlight, which the line can't enter (it would circle it, inking the pupil).
+                Vector2? bestPt = null; float bestD = -1;
+                for (int tries = 0; tries < 8; tries++)
+                {
+                    double x = Math.Min((c % _cw + _rng.Next()) * Cell, _w - 1);
+                    double y = Math.Min((c / _cw + _rng.Next()) * Cell, _h - 1);
+                    if (_noGo is not null && _noGo[(int)y * _w + (int)x]) continue;
+                    float dd = DemandAt(x, y);
+                    if (dd > bestD) { bestD = dd; bestPt = new Vector2((float)x, (float)y); }
+                }
+                return bestPt;
             }
         }
         return null;

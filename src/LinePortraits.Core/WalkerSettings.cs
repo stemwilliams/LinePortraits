@@ -20,6 +20,11 @@ public sealed class WalkerSettings
     public double TurnNoise { get; set; } = 0.28;
     /// <summary>0..0.99: how much angular velocity carries from one step to the next. Higher = smoother, loopier curves.</summary>
     public double Momentum { get; set; } = 0.82;
+    /// <summary>
+    /// 0..1: how firmly the line turns back at the edge of a dark area that still needs ink, instead of
+    /// looping out over the lighter surroundings. Stops small dark features (pupils) spreading into blobs.
+    /// </summary>
+    public double Containment { get; set; } = 0.7;
     /// <summary>Strength of the pull towards nearby un-inked darkness.</summary>
     public double Attraction { get; set; } = 0.35;
     /// <summary>Darkness = (1 - value)^gamma. Above 1 pushes ink into the shadows.</summary>

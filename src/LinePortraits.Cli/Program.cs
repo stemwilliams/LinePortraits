@@ -17,6 +17,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
           --strength 0..1       legibility dial
           --out name            output base name (default: <photo>_line)
           --scale n             preview pixels per working pixel (default 2)
+          --layers a,b          preview only these pens (e.g. black); the SVG keeps all
         """);
     return 1;
 }
@@ -26,6 +27,7 @@ string seedText = Path.GetFileNameWithoutExtension(photo);
 string importanceArg = "face";
 string outBase = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(photo))!, Path.GetFileNameWithoutExtension(photo) + "_line");
 double scale = 2;
+string[]? onlyLayers = null; // preview only these pens, e.g. "black" or "cyan,magenta"
 var settings = new WalkerSettings();
 
 for (int i = 1; i < args.Length; i++)
@@ -40,6 +42,7 @@ for (int i = 1; i < args.Length; i++)
         case "--strength": settings.ImportanceStrength = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--out": outBase = Next(); break;
         case "--scale": scale = double.Parse(Next(), CultureInfo.InvariantCulture); break;
+        case "--layers": onlyLayers = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); break;
         default: Console.Error.WriteLine($"Unknown option {args[i]}"); return 1;
     }
 }
@@ -88,12 +91,14 @@ if (importance.Protect is { } pr && pr.Data.Any(v => v > 0.5f))
 }
 
 foreach (var l in drawing.Layers)
-    Console.WriteLine($"  {l.Ink.Name,-8} points {l.Points.Count,8:N0}  length {l.LengthPx,10:N0}px  completion {l.Completion:P0}  face share {l.FaceShare:P0}");
+    Console.WriteLine($"  {l.Ink.Name,-8} points {l.Points.Count,8:N0}  length {l.LengthPx,10:N0}px  completion {l.Completion:P0}  face share {l.FaceShare:P0} (target {l.FaceBudget:P0})");
 
 File.WriteAllText(outBase + ".svg", SvgExporter.ToSvg(drawing));
 File.WriteAllText(outBase + ".json", drawing.ToLogJson());
 var r = InkRenderer.ForDrawing(drawing, scale);
-r.DrawAll(drawing);
+foreach (var l in drawing.Layers)
+    if (onlyLayers is null || onlyLayers.Contains(l.Ink.Name, StringComparer.OrdinalIgnoreCase))
+        r.DrawRange(l.Ink, l.Points, 0, l.Points.Count - 1);
 var buf = new byte[r.Width * r.Height * 4];
 r.CopyToBgra(buf);
 Overlays.SaveBgra(buf, r.Width, r.Height, outBase + ".png");

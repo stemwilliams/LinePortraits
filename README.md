@@ -37,10 +37,13 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
   - towards nearby un-inked darkness (*Attraction*)
   - along image edges in important areas (*Edge following*)
   - towards the next area to visit once the current one is used up
+- **Containment:** inside a dark area that still needs ink, the line turns back at the edge instead of looping out over the lighter surroundings (*Containment*). This stops small dark features such as pupils from spreading.
+- **Curl limits:** no circle tighter than a minimum radius, and after about one full loop the curl reverses into an S-bend, so the line doesn't lap the same circle.
 - **Coverage:** each pass erases darkness from a coverage buffer, so the line moves on instead of digging in.
   - The amount erased per pass comes from the physical pen width and paper size. At *Density* = 1, the plotted tone matches the photo.
+  - Overlapping passes saturate like real ink, so deep darks take proportionally more passes.
   - Important areas erase more slowly, so they get revisited.
-- **Face budget:** the choice of where to go next is weighted so that roughly *Face budget* of the line falls inside the face.
+- **Face budget:** the choice of where to go next is weighted so that roughly *Face budget* of the line falls inside the face. Each pen's budget is capped by its own share of darkness in the face, so a pen whose face darkness is just the pupils doesn't keep shuttling to them.
 - **Catchlights:** small bright highlights in each eye are found relative to their surroundings. The line steers around them, keeping a white spot at least *Catchlight size* across.
 - **Stopping:** when the remaining darkness falls below *Stop at remaining*, or *Max path length* is spent.
 
@@ -74,8 +77,9 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 
 ## Known limitations
 
-- In CMYK mode, the black pen can pile up dark blobs at the pupils, because its darkness is concentrated in a few small spots.
-- The face budget biases where the line goes next but doesn't enforce the share. On the test photo the face got about 25% of the line against a 60% target.
+- The skin around the eyes still comes out darker than the photo. On the test photo, the band just above each pupil was 78–81% ink against 51–68% in the photo. That's because the eyes are only a few loop-widths across. The pupils themselves now match the photo's tone and no longer fill solid.
+- Small rings are sometimes traced over and over, mostly in dense areas such as hair. The lap limit reduces them but doesn't remove them.
+- The face budget biases where the line goes next but doesn't enforce the share. Each pen's budget is also capped by how much of its darkness is in the face.
 - Hair is not separated from the background, so it gets the background importance.
 - The Haar face detector handles front-facing portraits only. Profiles fall back to the edge-density map.
 - The preview shows ink as multiplied colour. Real fineliner inks differ, so test them against the screen.
