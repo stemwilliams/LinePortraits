@@ -37,7 +37,8 @@ public static class SettingsEstimator
     {
         var regions = importance.Regions ?? ToneScore.DefaultRegions(image.Width, image.Height);
         bool hasFace = regions.Any(r => r.Name == "Face") && importance.Source != "none";
-        var photo = ToneScore.PhotoDarkness(image);
+        // Compared with the photo as drawn: with the background removed, its darkness isn't wanted.
+        var photo = ToneScore.PhotoDarkness(PortraitGenerator.Prepare(image, importance, start));
         var cache = new ConcurrentDictionary<string, (ToneReport report, Drawing drawing)>();
         var steps = new List<string>();
         // Renders: 1 start + 5 density + 8 tone curve + 2 density + (2 face budget); more if density extends.

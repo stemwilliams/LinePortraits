@@ -70,6 +70,10 @@ public static class Parameters
             "Dark shapes stay tight and light strips stay light, with hairpin turns at the edges; can look angular."),
 
         // ---- Tone
+        new("Tone", nameof(WalkerSettings.BackgroundKeep), "Background", 0, 1,
+            "How much of the photo's background is drawn. Needs the portrait-matting model (see models\\README.md), which separates the person, hair and clothes included, from everything behind them. 1 = the background as in the photo; 0 = removed, leaving white paper around the person.",
+            "Less background: at 0 the line stays on the person, and the plot is shorter. Soft edges such as wispy hair fade out rather than being cut.",
+            "More background, as in the photo: a busy or dark backdrop takes ink and plot time."),
         new("Tone", nameof(WalkerSettings.DarknessGamma), "Darkness gamma", 0.5, 3,
             "Shapes the photo's tones before drawing. 1 = as photographed.",
             "Mid-tones get more ink: a flatter, darker, softer drawing.",

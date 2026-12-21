@@ -81,6 +81,15 @@ switch (importanceArg.ToLowerInvariant())
     default: importance = FaceImportance.FromPng(importanceArg, img.Width, img.Height); break;
 }
 if (importance.Source != "none") Overlays.SaveImportancePng(importance, outBase + "_importance.png");
+if (Matting.Attach(img, importance) is { Length: > 0 } matteNote)
+{
+    Console.WriteLine(matteNote.Trim());
+    var fgMask = importance.Foreground!;
+    var mbuf = new byte[fgMask.Width * fgMask.Height * 4];
+    for (int i = 0; i < fgMask.Data.Length; i++) { byte v = (byte)(fgMask.Data[i] * 255); mbuf[i * 4] = mbuf[i * 4 + 1] = mbuf[i * 4 + 2] = v; mbuf[i * 4 + 3] = 255; }
+    Overlays.SaveBgra(mbuf, fgMask.Width, fgMask.Height, outBase + "_matte.png");
+}
+else if (settings.BackgroundKeep < 1) Console.WriteLine("Warning: Background needs the matting model (models\\README.md); drawing the background.");
 if (importance.Protect is { } prot)
     Console.WriteLine($"Catchlights: {prot.Data.Count(v => v > 0.5f)} protected pixels");
 

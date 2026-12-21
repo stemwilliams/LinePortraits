@@ -44,6 +44,11 @@ public sealed class WalkerSettings
     public double PathLength { get; set; } = 700;
     /// <summary>Stop a layer when the remaining un-inked darkness falls below this fraction of the start.</summary>
     public double CompletionThreshold { get; set; } = 0.06;
+    /// <summary>
+    /// 0..1: how much of the background is drawn, with the portrait-matting model installed.
+    /// 1 = all of it (as the photo), 0 = removed (white paper around the person).
+    /// </summary>
+    public double BackgroundKeep { get; set; } = 1.0;
 
     // ---- Importance map (face) -------------------------------------------------
     /// <summary>The legibility dial: 0 = pure scribble, 1 = crisp likeness.</summary>

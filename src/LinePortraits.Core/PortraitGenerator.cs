@@ -49,6 +49,7 @@ public static class PortraitGenerator
         CancellationToken ct = default)
     {
         int seed = Seed.FromText(seedText);
+        image = Prepare(image, importance, settings);
         var lum = image.Luminance().Blur(1.0);
         var (gx, gy) = Gradients.Sobel(lum);
         var separations = Separation.Separate(image, settings);
@@ -80,6 +81,29 @@ public static class PortraitGenerator
             ImportanceSource = importance.Source,
             SourcePath = sourcePath,
         };
+    }
+
+    /// <summary>
+    /// The photo as it will be drawn: with a matte and <see cref="WalkerSettings.BackgroundKeep"/> below 1,
+    /// the background is faded towards white paper (0 = removed), following the matte's soft edge so
+    /// wispy hair fades out rather than being cut. Otherwise the photo unchanged.
+    /// </summary>
+    public static SourceImage Prepare(SourceImage image, ImportanceMap importance, WalkerSettings settings)
+    {
+        var fg = importance.Foreground;
+        double keep = Math.Clamp(settings.BackgroundKeep, 0, 1);
+        if (fg is null || keep >= 0.999 || fg.Width != image.Width || fg.Height != image.Height) return image;
+        int n = image.Width * image.Height;
+        var r = new float[n]; var g = new float[n]; var b = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            // Fraction of the way to white: none on the person, (1 - keep) on full background.
+            float t = (1 - fg.Data[i]) * (float)(1 - keep);
+            r[i] = image.R.Data[i] + (1 - image.R.Data[i]) * t;
+            g[i] = image.G.Data[i] + (1 - image.G.Data[i]) * t;
+            b[i] = image.B.Data[i] + (1 - image.B.Data[i]) * t;
+        }
+        return new SourceImage(new Raster(image.Width, image.Height, r), new Raster(image.Width, image.Height, g), new Raster(image.Width, image.Height, b));
     }
 
     /// <summary>Each CMYK pen gets slightly different parameters, so the layers don't move in lockstep.</summary>

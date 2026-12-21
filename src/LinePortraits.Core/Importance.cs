@@ -15,6 +15,8 @@ public sealed class ImportanceMap
     public FlowField? Flow { get; init; }
     /// <summary>Regions (pupils, lids, face, hair…) used to score a drawing's tone; null = a plain grid.</summary>
     public IReadOnlyList<ToneRegion>? Regions { get; init; }
+    /// <summary>0..1 matte: 1 = the person, 0 = background (from portrait matting). Null = no matte.</summary>
+    public Raster? Foreground { get; set; }
 
     public ImportanceMap(Raster weight, Raster? protect, string source)
     {

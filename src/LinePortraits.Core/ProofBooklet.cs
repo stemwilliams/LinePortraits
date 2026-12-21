@@ -37,6 +37,7 @@ public static class ProofBooklet
         nameof(WalkerSettings.ImportanceStrength), nameof(WalkerSettings.EdgeFollow),
         nameof(WalkerSettings.CatchlightMm), nameof(WalkerSettings.HairFlow),
         nameof(WalkerSettings.BlackGeneration), nameof(WalkerSettings.LayerVariation),
+        nameof(WalkerSettings.BackgroundKeep),
     ];
 
     /// <summary>
@@ -58,6 +59,7 @@ public static class ProofBooklet
                 if (p == nameof(WalkerSettings.HairFlow) && imp.Hair is null) continue;
                 if (p == nameof(WalkerSettings.CatchlightMm) && (imp.Protect is null || !imp.Protect.Data.Any(v => v > 0.5f))) continue;
                 if (spec.Group == "Face" && !face) continue;
+                if (p == nameof(WalkerSettings.BackgroundKeep) && imp.Foreground is null) continue;
             }
             list.Add(spec);
         }
@@ -101,7 +103,10 @@ public static class ProofBooklet
     {
         var specs = Choose(baseSettings, importance, only);
         var regions = importance.Regions ?? ToneScore.DefaultRegions(image.Width, image.Height);
-        var photo = ToneScore.PhotoDarkness(image);
+        // The photo as drawn depends on Background, which a page may vary.
+        var photos = new ConcurrentDictionary<double, float[]>();
+        float[] Photo(WalkerSettings s) =>
+            photos.GetOrAdd(importance.Foreground is null ? 1 : s.BackgroundKeep, _ => ToneScore.PhotoDarkness(PortraitGenerator.Prepare(image, importance, s)));
 
         // Every (setting, value) to draw; the base drawing is shared by all pages.
         var jobs = new List<(ParamSpec? spec, double value, WalkerSettings s)> { (null, 0, baseSettings.Clone()) };
@@ -125,7 +130,7 @@ public static class ProofBooklet
         Parallel.ForEach(order, opts, i =>
         {
             var d = PortraitGenerator.Generate(image, importance, jobs[i].s, seedText, ct: ct);
-            var t = ToneScore.Measure(ToneScore.DrawingDarkness(d), photo, regions);
+            var t = ToneScore.Measure(ToneScore.DrawingDarkness(d), Photo(jobs[i].s), regions);
             results[i] = (d, t);
             progress?.Report((Interlocked.Increment(ref done), jobs.Count, "Drawing"));
         });

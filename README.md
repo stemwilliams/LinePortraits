@@ -24,7 +24,7 @@ Requires the .NET 9 SDK on Windows.
 | Project | What it does |
 |---|---|
 | `LinePortraits.Core` | The engine, with no dependencies: walker, CMYK separation, ink-multiply preview renderer, SVG export, seeding |
-| `LinePortraits.Vision` | OpenCvSharp and ONNX Runtime: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), face parsing (skin, features, hair, clothes), importance map, catchlights, overlays, proof booklet writer (PDF and HTML) |
+| `LinePortraits.Vision` | OpenCvSharp and ONNX Runtime: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), face parsing (skin, features, hair, clothes), background matting (MODNet), importance map, catchlights, overlays, proof booklet writer (PDF and HTML) |
 | `LinePortraits.App` | WPF window: sliders, replay, Drawing / Photo / Importance views, thumbnail test, export, help. Every slider's range and help text lives in `Parameters.cs` (in Core), which also builds the Help window and the proof booklet's pages. |
 | `LinePortraits.Cli` | Batch and reproducible renders without the window |
 
@@ -74,6 +74,12 @@ On the test photos (CMYK, seed "hello"):
 
 What is left is mostly a trade-off between regions that these settings can't separate: on the second photo, more ink for the pale skin also overdarkens the hair and shirt. *Density* is capped at 2: without the cap it climbed to 3 on that photo, filling the hair and shirt in solid black (the score can't see lost texture) and lengthening the plot, and it still scored worse (5.5) than the capped search.
 
+## Removing the background
+
+With the optional matting model installed (see `models/README.md`), the **Background** setting (under Tone) fades the photo's background towards white paper before drawing: 1 draws it as photographed, 0 removes it, and values in between leave a lighter trace. It follows the matte's soft edge, so wispy hair fades out rather than being cut. The Photo view shows the photo as it will be drawn, the tone error and *Estimate tone settings* compare the drawing against that, and the proof booklet gives it a page.
+
+It matters most for dark or busy backgrounds. On a test image (the young man's photo placed on a dark, mottled backdrop), removing the background cut the line from 111 m to 40 m and the plot from 41 to 15 minutes. On the three studio test photos, whose backgrounds are already pale, it changes little. The default is 1, so settings files and plot logs from before reproduce the same drawings.
+
 ## Paper, pen and plotter
 
 - **Paper:** pick a standard size (A5–A1, US Letter, Legal, Tabloid, 5×7, 8×10, 9×12 and 11×14 in, 20 and 30 cm squares) and portrait or landscape; the width and height sliders follow, or move them for a custom size. The preview shows the whole sheet, with the border as a dashed line.
@@ -94,7 +100,7 @@ The timing uses a motion model like a plotter's planner: the pen slows for each 
 - **PDF, for printing:** A4 landscape, a cover page with the photo, the base drawing and every setting, then a page per setting with its help text. About 15 MB.
 - **HTML, for the screen:** `name.html` with a `name_files` folder beside it (keep them together). A sidebar jumps between settings; click a drawing to open it full size; each drawing's **settings** file opens with **Load settings…**. About 50 MB.
 
-Up to 14 settings are varied: the Walk, Face and Colour settings and *Coverage radius*. Tone settings are left to *Estimate tone settings*, colour settings appear only in CMYK, *Hair flow* only with the face-parsing model, *Catchlight size* only when catchlights were found. On 16 cores a full CMYK booklet (57 drawings) takes about 80 s.
+Up to 15 settings are varied: the Walk, Face and Colour settings, *Coverage radius* and, with the matting model, *Background*. Tone settings are left to *Estimate tone settings*, colour settings appear only in CMYK, *Hair flow* only with the face-parsing model, *Catchlight size* only when catchlights were found. On 16 cores a full CMYK booklet (57 drawings) takes about 80 s.
 
 ## Reproducibility
 

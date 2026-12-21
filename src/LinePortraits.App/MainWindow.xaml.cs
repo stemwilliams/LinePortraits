@@ -99,6 +99,11 @@ public partial class MainWindow : Window
                 UpdateSheet();
                 if (spec.Redraws) ScheduleRegen(); else UpdatePlotInfo();
             };
+            if (spec.Property == nameof(WalkerSettings.BackgroundKeep) && !Matting.Available)
+            {
+                slider.IsEnabled = false;
+                label.Text += " (needs the matting model)";
+            }
             ToolTipService.SetShowDuration(label, 60_000);
             ToolTipService.SetShowDuration(slider, 60_000);
             ParamPanel.Children.Add(head);
@@ -387,13 +392,17 @@ public partial class MainWindow : Window
                             _importance = ImportanceMap.Uniform(_img.Width, _img.Height); info = "No importance map: strength has no effect.";
                             break;
                     }
+                    info = (info ?? "") + Matting.Attach(_img, _importance!);
                     _importanceKey = key;
                     newImportance = true;
                     var overlay = Overlays.ImportanceOverlay(_img, _importance, landmarks);
                     _overlayBmpPending = Freeze(BitmapSource.Create(_img.Width, _img.Height, 96, 96, PixelFormats.Bgra32, null, overlay, _img.Width * 4));
                 }
-                if (newImage)
-                    _photoBmpPending = Freeze(BitmapSource.Create(_img.Width, _img.Height, 96, 96, PixelFormats.Bgra32, null, _img.ToBgra(), _img.Width * 4));
+                // The Photo view shows the photo as it will be drawn (background faded if asked).
+                var shown = PortraitGenerator.Prepare(_img.Source, _importance!, settings);
+                newImage = true;
+                _photoBmpPending = Freeze(BitmapSource.Create(_img.Width, _img.Height, 96, 96, PixelFormats.Bgra32, null,
+                    ReferenceEquals(shown, _img.Source) ? _img.ToBgra() : ToBgra(shown), _img.Width * 4));
 
                 return PortraitGenerator.Generate(_img.Source, _importance!, settings, seedText, path, progress, cts.Token);
             }, cts.Token);
@@ -426,6 +435,19 @@ public partial class MainWindow : Window
     BitmapSource? _photoBmpPending, _overlayBmpPending;
 
     static BitmapSource Freeze(BitmapSource b) { b.Freeze(); return b; }
+
+    static byte[] ToBgra(SourceImage s)
+    {
+        var buf = new byte[s.Width * s.Height * 4];
+        for (int i = 0; i < s.Width * s.Height; i++)
+        {
+            buf[i * 4] = (byte)(Math.Clamp(s.B.Data[i], 0, 1) * 255 + 0.5f);
+            buf[i * 4 + 1] = (byte)(Math.Clamp(s.G.Data[i], 0, 1) * 255 + 0.5f);
+            buf[i * 4 + 2] = (byte)(Math.Clamp(s.R.Data[i], 0, 1) * 255 + 0.5f);
+            buf[i * 4 + 3] = 255;
+        }
+        return buf;
+    }
 
     async Task RenderFinishedAsync()
     {
