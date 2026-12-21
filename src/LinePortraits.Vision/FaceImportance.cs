@@ -353,10 +353,13 @@ public static class FaceImportance
     }
 
     /// <summary>
-    /// Find the catchlight in each eye: a small spot that is bright relative to its surroundings.
-    /// A white top-hat (image minus its opening) keeps features smaller than the kernel, so the large bright
-    /// sclera drops out while the specular highlight on the iris remains. Per eye, the strongest compact
-    /// blob is kept if it stands out clearly; eyes without a highlight get nothing (nothing is invented).
+    /// Find the catchlight in each eye: a small spot that is bright relative to its surroundings, on the iris.
+    /// A white top-hat (image minus its opening) keeps features smaller than the kernel, so most of the bright
+    /// sclera drops out while the specular highlight remains. But in a narrow or large eye a wedge of white
+    /// beside the iris can survive too, and be brighter than the highlight; so only spots within about an iris
+    /// radius of the iris centre (the darkest part of the eye, blurred) count. The landmark outline often sits a
+    /// little low on the upper lid, where catchlights usually are, so the search reaches a little beyond it.
+    /// Per eye, the strongest compact spot is kept if it stands out clearly; eyes without one get nothing.
     /// </summary>
     public static Mat Catchlights(Mat grey, Point[][] eyes, double eyeWidth)
     {
@@ -366,12 +369,28 @@ public static class FaceImportance
         using var tophat = new Mat();
         Cv2.MorphologyEx(grey, tophat, MorphTypes.TopHat, kernel);
         double maxArea = eyeWidth * eyeWidth * 0.06;
+        using var blurred = new Mat();
+        Cv2.GaussianBlur(grey, blurred, new Size(0, 0), Math.Max(1, eyeWidth * 0.12));
+        int reach = Math.Max(1, (int)Math.Round(eyeWidth * 0.1));
+        using var grow = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * reach + 1, 2 * reach + 1));
+        int irisR = Math.Max(2, (int)Math.Round(eyeWidth * 0.22));
 
         foreach (var eye in eyes)
         {
-            using var mask = new Mat(grey.Rows, grey.Cols, MatType.CV_8UC1, Scalar.All(0));
-            Cv2.FillPoly(mask, new[] { eye }, Scalar.All(255));
-            Cv2.MinMaxLoc(tophat, out _, out double peak, out _, out _, mask);
+            using var outline = new Mat(grey.Rows, grey.Cols, MatType.CV_8UC1, Scalar.All(0));
+            Cv2.FillPoly(outline, new[] { eye }, Scalar.All(255));
+            Cv2.MinMaxLoc(blurred, out _, out _, out Point iris, out _, outline);
+            // Where to look: near the iris, a little beyond the outline. Spots are cut out within the outline
+            // plus that extra near the iris, and chosen by whether their centre is near the iris; the circle
+            // doesn't cut a spot's shape.
+            using var disc = new Mat(grey.Rows, grey.Cols, MatType.CV_8UC1, Scalar.All(0));
+            Cv2.Circle(disc, iris, irisR, Scalar.All(255), -1);
+            using var near = new Mat();
+            Cv2.Dilate(outline, near, grow);
+            Cv2.BitwiseAnd(near, disc, near);
+            using var mask = new Mat();
+            Cv2.BitwiseOr(outline, near, mask);
+            Cv2.MinMaxLoc(tophat, out _, out double peak, out _, out _, near);
             if (peak < 14) continue; // no highlight that stands out
 
             using var cand = new Mat();
@@ -385,6 +404,8 @@ public static class FaceImportance
             {
                 int area = stats.At<int>(i, (int)ConnectedComponentsTypes.Area);
                 if (area > maxArea) continue;
+                double cx = cents.At<double>(i, 0) - iris.X, cy = cents.At<double>(i, 1) - iris.Y;
+                if (cx * cx + cy * cy > 1.2 * irisR * 1.2 * irisR) continue; // not on the iris
                 using var blob = new Mat();
                 Cv2.Compare(labels, Scalar.All(i), blob, CmpTypes.EQ);
                 Cv2.MinMaxLoc(tophat, out _, out double blobPeak, out _, out _, blob);
@@ -397,7 +418,6 @@ public static class FaceImportance
         }
         return result;
     }
-
     /// <summary>Load a greyscale PNG (0..255 = w 0..1) and resize it to the working image.</summary>
     public static ImportanceMap FromPng(string path, int width, int height)
     {
