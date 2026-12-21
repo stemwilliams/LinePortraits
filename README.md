@@ -6,7 +6,7 @@ The line is a momentum-driven random walk. It scribbles densely where the image 
 
 ## Quick start
 
-1. Download the face models into `models/`. See [models/README.md](models/README.md). Without them the app falls back to an edge-density map.
+1. Download the face models into `models/`. See [models/README.md](models/README.md), which ranks them best first. Without them the app falls back to an edge-density map.
 2. Build and run:
 
    ```powershell
@@ -80,6 +80,10 @@ With the optional matting model installed (see `models/README.md`), the **Backgr
 
 It matters most for dark or busy backgrounds. On a test image (the young man's photo placed on a dark, mottled backdrop), removing the background cut the line from 111 m to 40 m and the plot from 41 to 15 minutes. On the three studio test photos, whose backgrounds are already pale, it changes little. The default is 1, so settings files and plot logs from before reproduce the same drawings.
 
+## Choosing face models
+
+Under **Importance map**, **Face models** lists the models for each job, best first, with any that are not installed greyed out: **Face finder** (YuNet, then the Haar cascade) and **Face parsing** (BiSeNet ResNet34, then ResNet18, or Off for landmarks only). **Auto**, the default, uses the best installed. Hover over a model for its strengths and weaknesses. The choice is saved with your settings and kept by Defaults, and the plot log records which models drew each portrait. [models/README.md](models/README.md) explains the ranking.
+
 ## Paper, pen and plotter
 
 - **Paper:** pick a standard size (A5–A1, US Letter, Legal, Tabloid, 5×7, 8×10, 9×12 and 11×14 in, 20 and 30 cm squares) and portrait or landscape; the width and height sliders follow, or move them for a custom size. The preview shows the whole sheet, with the border as a dashed line.
@@ -133,6 +137,9 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 | `--booklet file.pdf\|file.html` | Write a proof booklet instead of a drawing (`.png` writes the pages as images) |
 | `--steps 3\|5` | Values per setting in the booklet (default 5) |
 | `--params a,b` | Only these settings, by property name (e.g. `TurnNoise,Momentum`) |
+| `--finder auto\|yunet\|haar` | Face finder (default: best installed) |
+| `--parsing auto\|resnet34\|resnet18\|off` | Face-parsing model (default: best installed) |
+| `--models` | List the face and background models, best first, and whether each is installed |
 
 ## Known limitations
 
@@ -142,5 +149,5 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 - The face budget biases where the line goes next but doesn't enforce the share. Each pen's budget is also capped by how much of its darkness is in the face.
 - Hair strokes need the face-parsing model; without it, hair is scribbled like everything else. The strand directions are only as good as the photo: on a small photo, or very curly or blurred hair, they come out patchy and the strokes wander. In CMYK the coloured pens still loop underneath the strands, so the effect is clearest in mono.
 - In CMYK, strongly coloured darks come out close to black, because the black pen takes over most of the dark tone. On the test photo, dark plum hair is drawn as near-black.
-- The Haar face detector handles front-facing portraits only. Profiles fall back to the edge-density map.
+- YuNet finds turned and tilted faces, but the 68-point landmarks are only accurate on faces turned less than about 45°. Profiles fall back to the edge-density map. With only the Haar cascade installed, faces turned more than about 20° or tilted are missed too.
 - The preview shows ink as multiplied colour. Real fineliner inks differ, so test them against the screen.

@@ -1,4 +1,4 @@
-﻿using LinePortraits.Core;
+using LinePortraits.Core;
 using OpenCvSharp;
 using OpenCvSharp.Face;
 
@@ -21,7 +21,7 @@ public sealed class FaceAnalysis
 /// eye regions keep their peak near 1.0. Blur sigmas scale with eye width (independent of photo size).
 ///
 /// Model files go in a "models" folder next to the executable:
-///   haarcascade_frontalface_alt2.xml   (OpenCV repo, data/haarcascades)
+///   a face finder: face_detection_yunet_2023mar.onnx or haarcascade_frontalface_alt2.xml (see FaceModels)
 ///   lbfmodel.yaml                      (pre-trained LBF 68-point model, ~54 MB)
 /// </summary>
 public static class FaceImportance
@@ -29,7 +29,8 @@ public static class FaceImportance
     public static string ModelsFolder => System.IO.Path.Combine(AppContext.BaseDirectory, "models");
     public static string CascadePath => System.IO.Path.Combine(ModelsFolder, "haarcascade_frontalface_alt2.xml");
     public static string LbfPath => System.IO.Path.Combine(ModelsFolder, "lbfmodel.yaml");
-    public static bool ModelsAvailable => File.Exists(CascadePath) && File.Exists(LbfPath);
+    /// <summary>A face finder and the landmark model are installed.</summary>
+    public static bool ModelsAvailable => FaceModels.Best(ModelKind.FaceFinder) is not null && File.Exists(LbfPath);
 
     static FacemarkLBF? _facemark;
     static readonly object Gate = new();
@@ -37,21 +38,20 @@ public static class FaceImportance
     /// <summary>
     /// Face map if the models are present and a face is found; otherwise the edge-density fallback.
     /// </summary>
-    public static FaceAnalysis Analyse(LoadedImage img)
+    /// <param name="finder">Face finder id, or "auto" (best installed).</param>
+    /// <param name="parsing">Face parsing model id, "auto" (best installed) or "off".</param>
+    public static FaceAnalysis Analyse(LoadedImage img, string? finder = FaceModels.Auto, string? parsing = FaceModels.Auto)
     {
-        if (!ModelsAvailable)
+        var finderModel = FaceModels.Pick(ModelKind.FaceFinder, finder);
+        if (finderModel is null || !File.Exists(LbfPath))
             return Fallback(img, $"Face models not found in {ModelsFolder}; using edge density.");
 
         using var grey = img.Bgr.CvtColor(ColorConversionCodes.BGR2GRAY);
         int W = img.Width, H = img.Height;
 
-        using var cascade = new CascadeClassifier(CascadePath);
-        using var eq = new Mat();
-        Cv2.EqualizeHist(grey, eq);
-        var faces = cascade.DetectMultiScale(eq, 1.1, 5, HaarDetectionTypes.ScaleImage, new Size(W / 10, W / 10));
-        if (faces.Length == 0)
-            return Fallback(img, "No face found; using edge density.");
-        var face = faces.OrderByDescending(r => r.Width * r.Height).First();
+        var found = FindFace(img.Bgr, grey, finderModel);
+        if (found is not { } face)
+            return Fallback(img, $"No face found by {finderModel.Name}; using edge density.");
 
         Point2f[] p;
         lock (Gate)
@@ -69,16 +69,64 @@ public static class FaceImportance
 
         Mat? parts = null;
         string parsed = "";
-        try
-        {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            parts = FaceParser.Parse(img.Bgr, face);
-            if (parts is not null) parsed = $" Face parts parsed in {sw.ElapsedMilliseconds} ms.";
-        }
-        catch (Exception ex) { parsed = $" Face parsing failed ({ex.Message}); using landmarks only."; }
+        var parser = FaceModels.Pick(ModelKind.Parsing, parsing);
+        if (parser is not null)
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                parts = FaceParser.Parse(img.Bgr, face, parser.Path);
+                if (parts is not null) parsed = $" Face parts parsed by {parser.Name} in {sw.ElapsedMilliseconds} ms.";
+            }
+            catch (Exception ex) { parsed = $" Face parsing failed ({ex.Message}); using landmarks only."; }
 
         var map = Build(img, grey, p, parts);
-        return new FaceAnalysis { Map = map, Landmarks = p, FaceRect = face, Parts = parts, Message = "Face found: 68 landmarks." + parsed };
+        map.Models = string.Join(", ", new[] { finderModel.Name, "LBF 68-point", parts is null ? null : parser!.Name }.Where(n => n is not null));
+        return new FaceAnalysis
+        {
+            Map = map, Landmarks = p, FaceRect = face, Parts = parts,
+            Message = $"Face found by {finderModel.Name}: 68 landmarks." + parsed,
+        };
+    }
+
+    /// <summary>
+    /// The largest face, as a box shaped like the Haar cascade's (brows to chin, roughly square): the LBF
+    /// landmark model was trained on those boxes and face parsing crops around them.
+    /// </summary>
+    static Rect? FindFace(Mat bgr, Mat grey, FaceModel finder)
+    {
+        int W = bgr.Cols, H = bgr.Rows;
+        if (finder.Id == "yunet")
+        {
+            using var det = FaceDetectorYN.Create(finder.Path, "", new Size(W, H), 0.8f, 0.3f, 50);
+            using var faces = new Mat();
+            det.Detect(bgr, faces);
+            if (faces.Rows == 0) return null;
+            int best = 0; float area = 0;
+            for (int i = 0; i < faces.Rows; i++)
+            {
+                float a = faces.At<float>(i, 2) * faces.At<float>(i, 3);
+                if (a > area) { area = a; best = i; }
+            }
+            var box = new Rect2f(faces.At<float>(best, 0), faces.At<float>(best, 1), faces.At<float>(best, 2), faces.At<float>(best, 3));
+            return ToHaarBox(box);
+        }
+        using var cascade = new CascadeClassifier(finder.Path);
+        using var eq = new Mat();
+        Cv2.EqualizeHist(grey, eq);
+        var found = cascade.DetectMultiScale(eq, 1.1, 5, HaarDetectionTypes.ScaleImage, new Size(W / 10, W / 10));
+        return found.Length == 0 ? null : found.OrderByDescending(r => r.Width * r.Height).First();
+    }
+
+    /// <summary>
+    /// YuNet's box (taller than wide) → the Haar box for the same face: same centre, a square of side
+    /// 0.95 × YuNet's height. Measured on the three test photos: the centres agreed within 3% of the
+    /// box, and Haar's side was 1.01, 0.93 and 0.93 × YuNet's height.
+    /// </summary>
+    static Rect ToHaarBox(Rect2f b)
+    {
+        double side = b.Height * 0.95;
+        double cx = b.X + b.Width / 2, cy = b.Y + b.Height / 2;
+        return new Rect((int)(cx - side / 2), (int)(cy - side / 2), (int)side, (int)side);
     }
 
     static FaceAnalysis Fallback(LoadedImage img, string message) => new()

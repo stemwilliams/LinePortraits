@@ -71,6 +71,9 @@
                         <ComboBoxItem Content="Load greyscale PNG…"/>
                     </ComboBox>
                     <TextBlock x:Name="ImportanceInfo" TextWrapping="Wrap" Foreground="#777" FontSize="11" Margin="0,3,0,0"/>
+                    <Expander x:Name="ModelsExpander" Header="Face models" Margin="0,6,0,0" ToolTip="Which model finds the face and which outlines its parts. Listed best first; Auto uses the best one installed.">
+                        <StackPanel x:Name="ModelsPanel" Margin="0,4,0,0"/>
+                    </Expander>
 
                     <!-- Sliders are generated in code from the parameter list -->
                     <StackPanel x:Name="ParamPanel"/>

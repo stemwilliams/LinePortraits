@@ -69,6 +69,7 @@ public static class Matting
         if (!Available) return "";
         var sw = System.Diagnostics.Stopwatch.StartNew();
         map.Foreground = Foreground(img.Bgr);
+        if (map.Foreground is not null) map.Models = map.Models.Length == 0 ? "MODNet" : map.Models + ", MODNet";
         double share = map.Foreground!.Data.Average();
         return $" Background found ({1 - share:P0} of the photo) in {sw.ElapsedMilliseconds} ms.";
     }

@@ -17,6 +17,8 @@ public sealed class ImportanceMap
     public IReadOnlyList<ToneRegion>? Regions { get; init; }
     /// <summary>0..1 matte: 1 = the person, 0 = background (from portrait matting). Null = no matte.</summary>
     public Raster? Foreground { get; set; }
+    /// <summary>The models that made this map, e.g. "YuNet, LBF 68-point, BiSeNet ResNet34", for the plot log.</summary>
+    public string Models { get; set; } = "";
 
     public ImportanceMap(Raster weight, Raster? protect, string source)
     {

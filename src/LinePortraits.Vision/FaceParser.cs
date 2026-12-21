@@ -43,9 +43,9 @@ public static class FaceParser
     /// Label map (CV_8UC1, same size as the image, values are <see cref="FacePart"/>), or null if no
     /// model is installed. Pixels outside the parsed crop are Background.
     /// </summary>
-    public static Mat? Parse(Mat bgr, Rect face)
+    public static Mat? Parse(Mat bgr, Rect face, string? modelPath = null)
     {
-        string? path = ModelPath;
+        string? path = modelPath ?? ModelPath;
         if (path is null) return null;
 
         // Square crop centred a little above the face centre: the Haar box runs from the brows to the

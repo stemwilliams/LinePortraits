@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        BuildModelPickers();
         BuildSliders();
         SpeedSlider_ValueChanged(this, null!);
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -234,9 +235,67 @@ public partial class MainWindow : Window
         ParamPanel.Children.Add(_plotterBox);
     }
 
+    // ---- Face model choosers --------------------------------------------------------------
+    ComboBox? _finderBox, _parsingBox;
+
+    /// <summary>A list per model kind: Auto first, then every model best first; missing ones greyed out.</summary>
+    void BuildModelPickers()
+    {
+        ComboBox Picker(string title, ModelKind kind, bool allowOff, string help)
+        {
+            var box = new ComboBox { Margin = new Thickness(0, 0, 0, 6), ToolTip = help };
+            var best = FaceModels.Best(kind);
+            box.Items.Add(new ComboBoxItem { Content = best is null ? "Auto (none installed)" : $"Auto – best installed ({best.Name})", Tag = FaceModels.Auto });
+            foreach (var m in FaceModels.Ranked(kind))
+                box.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{m.Rank}. {m.Name}{(m.Rank == 1 ? "  (best)" : "")}{(m.Installed ? "" : "  – not installed")}",
+                    Tag = m.Id, IsEnabled = m.Installed,
+                    ToolTip = $"{m.Strengths} {m.Weaknesses}\n{m.Size}, {m.Licence}." + (m.Installed ? "" : $"\nNot installed: see models\\README.md ({m.File})."),
+                });
+            if (allowOff) box.Items.Add(new ComboBoxItem { Content = "Off (landmarks only)", Tag = FaceModels.Off });
+            box.SelectionChanged += (_, _) =>
+            {
+                if (_suppress || box.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+                if (kind == ModelKind.FaceFinder) _settings.FaceFinder = id; else _settings.FaceParsing = id;
+                ScheduleRegen();
+            };
+            ModelsPanel.Children.Add(new TextBlock { Text = title, Margin = new Thickness(0, 0, 0, 2) });
+            ModelsPanel.Children.Add(box);
+            return box;
+        }
+        _finderBox = Picker("Face finder", ModelKind.FaceFinder, false,
+            "Finds the face; everything face-related depends on it. YuNet also finds turned, tilted and dimly lit faces that the Haar cascade misses.");
+        _parsingBox = Picker("Face parsing", ModelKind.Parsing, true,
+            "Outlines skin, features, hair and clothes. ResNet34 is a little more accurate at the edges and a little slower; Off uses the landmarks alone.");
+        var lm = FaceModels.Best(ModelKind.Landmarks);
+        var mat = FaceModels.Best(ModelKind.Matting);
+        ModelsPanel.Children.Add(new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11,
+            Text = $"Landmarks: {lm?.Name ?? "not installed"}. Background: {mat?.Name ?? "not installed"}. (One model each, so no choice.)",
+        });
+    }
+
+    void SyncModelPickers()
+    {
+        if (_finderBox is null || _parsingBox is null) return;
+        bool was = _suppress;
+        _suppress = true;
+        static void Select(ComboBox box, string id)
+        {
+            var item = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => string.Equals(i.Tag as string, id, StringComparison.OrdinalIgnoreCase) && i.IsEnabled);
+            box.SelectedItem = item ?? box.Items[0];
+        }
+        Select(_finderBox, _settings.FaceFinder);
+        Select(_parsingBox, _settings.FaceParsing);
+        _suppress = was;
+    }
+
     /// <summary>Point the paper, pen and plotter lists at the current settings.</summary>
     void SyncPickers()
     {
+        SyncModelPickers();
         if (_paperBox is null) return;
         bool was = _suppress;
         _suppress = true;
@@ -372,14 +431,14 @@ public partial class MainWindow : Window
                     _img = ImageLoader.Load(path, settings.WorkingSize);
                     newImage = true;
                 }
-                string key = $"{path}|{settings.WorkingSize}|{impMode}|{png}";
+                string key = $"{path}|{settings.WorkingSize}|{impMode}|{png}|{settings.FaceFinder}|{settings.FaceParsing}";
                 if (key != _importanceKey || _importance is null)
                 {
                     OpenCvSharp.Point2f[] landmarks = [];
                     switch (impMode)
                     {
                         case 0:
-                            var fa = FaceImportance.Analyse(_img);
+                            var fa = FaceImportance.Analyse(_img, settings.FaceFinder, settings.FaceParsing);
                             _importance = fa.Map; landmarks = fa.Landmarks; info = fa.Message;
                             break;
                         case 1:
@@ -619,7 +678,7 @@ public partial class MainWindow : Window
     {
         if (_photoPath is null) { StatusText.Text = "Open a photo first."; return; }
         _debounce.Stop();
-        string key = $"{_photoPath}|{_settings.WorkingSize}|{ImportanceBox.SelectedIndex}|{_importancePng}";
+        string key = $"{_photoPath}|{_settings.WorkingSize}|{ImportanceBox.SelectedIndex}|{_importancePng}|{_settings.FaceFinder}|{_settings.FaceParsing}";
         if (_img is null || _importance is null || key != _importanceKey) await GenerateAsync();
         if (_img is null || _importance is null) return;
 
@@ -704,7 +763,7 @@ public partial class MainWindow : Window
     {
         if (_photoPath is null) return;
         _debounce.Stop();
-        string key = $"{_photoPath}|{_settings.WorkingSize}|{ImportanceBox.SelectedIndex}|{_importancePng}";
+        string key = $"{_photoPath}|{_settings.WorkingSize}|{ImportanceBox.SelectedIndex}|{_importancePng}|{_settings.FaceFinder}|{_settings.FaceParsing}";
         if (_img is null || _importance is null || key != _importanceKey) await GenerateAsync();
         if (_img is null || _importance is null) return;
 
@@ -851,12 +910,13 @@ public partial class MainWindow : Window
 
     void Defaults_Click(object sender, RoutedEventArgs e)
     {
-        // Keep the colour mode and the physical setup (paper, border, pen, plotter): those describe your kit, not the look.
+        // Keep the colour mode, the face models and the physical setup (paper, border, pen, plotter): those describe your kit, not the look.
         var o = _settings;
         _settings = new WalkerSettings
         {
             Mode = o.Mode, PaperWidthMm = o.PaperWidthMm, PaperHeightMm = o.PaperHeightMm, MarginMm = o.MarginMm,
             PenWidthMm = o.PenWidthMm, PenName = o.PenName, Plotter = o.Plotter, PenDownSpeed = o.PenDownSpeed, PlotAcceleration = o.PlotAcceleration,
+            FaceFinder = o.FaceFinder, FaceParsing = o.FaceParsing,
         };
         RefreshSliders();
         ScheduleRegen();

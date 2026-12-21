@@ -14,6 +14,8 @@ public sealed class Drawing
     public required string ImportanceSource { get; init; }
     public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
     public string? SourcePath { get; init; }
+    /// <summary>The face and background models used (the settings may just say "auto").</summary>
+    public string Models { get; init; } = "";
 
     /// <summary>The plot log: everything needed to reproduce this drawing.</summary>
     public string ToLogJson() => JsonSerializer.Serialize(new
@@ -23,6 +25,7 @@ public sealed class Drawing
         SeedText,
         Seed,
         ImportanceSource,
+        Models,
         WorkingSize = new { Width, Height },
         Layers = Layers.Select(l => new
         {
@@ -79,6 +82,7 @@ public static class PortraitGenerator
             SeedText = seedText,
             Seed = seed,
             ImportanceSource = importance.Source,
+            Models = importance.Models,
             SourcePath = sourcePath,
         };
     }

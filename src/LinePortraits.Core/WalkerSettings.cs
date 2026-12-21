@@ -65,6 +65,11 @@ public sealed class WalkerSettings
     /// </summary>
     public double HairFlow { get; set; } = 0.8;
 
+    /// <summary>Face finder model id ("yunet", "haar") or "auto" for the best installed.</summary>
+    public string FaceFinder { get; set; } = "auto";
+    /// <summary>Face parsing model id ("resnet34", "resnet18"), "auto" for the best installed, or "off".</summary>
+    public string FaceParsing { get; set; } = "auto";
+
     // ---- Colour ---------------------------------------------------------------
     public ColourMode Mode { get; set; } = ColourMode.Mono;
     /// <summary>0..1: how much grey is moved from C, M, Y into K.</summary>
