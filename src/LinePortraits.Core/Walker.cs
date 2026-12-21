@@ -74,6 +74,10 @@ public sealed class Walker
     const double TravelDarkPull = 0.5;
     /// <summary>Score divisor per repeat visit to a cell: 1 + k·visits².</summary>
     const double RevisitPenalty = 0.5;
+    /// <summary>Least demand at a target for the line to work there rather than pass through (see "lost").</summary>
+    const float WorkableDemand = 0.04f;
+    /// <summary>Visits charged to a cell found holding only scraps: enough that it is almost never chosen again.</summary>
+    const int ScrapPenalty = 20;
 
     /// <summary>Fraction of its ink a pass counts for on a fully dark, fully important pixel.</summary>
     const double DarkFeatureDiscount = 0.3;
@@ -604,13 +608,19 @@ public sealed class Walker
         scores = kept;
         if (total <= 0) return null;
 
-        double pick = _rng.Next() * total;
-        for (int c = 0; c < scores.Length; c++)
+        // A cell can still hold some demand spread too thinly for the line to work there (below the
+        // level at which it counts as travelling). Arriving at such a scrap, the line finds nothing,
+        // picks another scrap nearby, and so on, lapping the same spot until the laps form a dark ring.
+        // So a cell whose best spot is that thin is set aside for good and another is picked.
+        for (int attempt = 0; attempt < 6 && total > 0; attempt++)
         {
-            pick -= scores[c];
-            if (pick <= 0)
+            double pick = _rng.Next() * total;
+            for (int c = 0; c < scores.Length; c++)
             {
-                _cellVisits[c]++;
+                if (scores[c] <= 0) continue;
+                pick -= scores[c];
+                if (pick > 0) continue;
+
                 // Aim at the darkest reachable pixel of a few samples in the cell; never inside a
                 // catchlight, which the line can't enter (it would circle it, inking the pupil).
                 Vector2? bestPt = null; float bestD = -1;
@@ -622,7 +632,15 @@ public sealed class Walker
                     float dd = DemandAt(x, y);
                     if (dd > bestD) { bestD = dd; bestPt = new Vector2((float)x, (float)y); }
                 }
-                return bestPt;
+                if (bestD >= WorkableDemand)
+                {
+                    _cellVisits[c]++;
+                    return bestPt;
+                }
+                _cellVisits[c] += ScrapPenalty;
+                total -= scores[c];
+                scores[c] = 0;
+                break;
             }
         }
         return null;
