@@ -13,6 +13,8 @@ public sealed class ImportanceMap
     public Raster? Hair { get; init; }
     /// <summary>Strand directions measured on the full-resolution photo; null = estimate from the working image.</summary>
     public FlowField? Flow { get; init; }
+    /// <summary>Regions (pupils, lids, face, hair…) used to score a drawing's tone; null = a plain grid.</summary>
+    public IReadOnlyList<ToneRegion>? Regions { get; init; }
 
     public ImportanceMap(Raster weight, Raster? protect, string source)
     {

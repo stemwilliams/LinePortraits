@@ -366,6 +366,95 @@ public partial class MainWindow : Window
 
     async void Generate_Click(object sender, RoutedEventArgs e) { _debounce.Stop(); await GenerateAsync(); }
 
+    // ---- Estimate ------------------------------------------------------------------
+    WalkerSettings? _beforeEstimate;
+
+    /// <summary>
+    /// Search the tone settings so the drawing's tone matches the photo, then apply them. Renders the
+    /// candidates in parallel, so it takes about a minute rather than one render per candidate.
+    /// </summary>
+    async void Estimate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_photoPath is null) { StatusText.Text = "Open a photo first."; return; }
+        _debounce.Stop();
+        string key = $"{_photoPath}|{_settings.WorkingSize}|{ImportanceBox.SelectedIndex}|{_importancePng}";
+        if (_img is null || _importance is null || key != _importanceKey) await GenerateAsync();
+        if (_img is null || _importance is null) return;
+
+        _cts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        StopReplay();
+        var start = _settings.Clone();
+        string seedText = SeedBox.Text, path = _photoPath;
+        var source = _img.Source;
+        var importance = _importance;
+
+        CancelButton.IsEnabled = true;
+        EstimateButton.IsEnabled = false;
+        StatusText.Text = "Estimating tone settings…";
+        var progress = new Progress<(int done, int total, string stage)>(p =>
+        {
+            if (cts.IsCancellationRequested) return;
+            Progress.Value = (double)p.done / p.total;
+            StatusText.Text = $"Estimating ({p.stage}): {p.done} of {p.total} test drawings…";
+        });
+
+        await _gate.WaitAsync();
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var est = await Task.Run(() => SettingsEstimator.Estimate(source, importance, start, seedText, progress, cts.Token), cts.Token);
+            if (cts.IsCancellationRequested) return;
+
+            _beforeEstimate = start;
+            _settings = est.Settings.Clone();
+            RefreshSliders();
+            var b = est.BestDrawing;
+            _drawing = new Drawing
+            {
+                Width = b.Width, Height = b.Height, Layers = b.Layers, Settings = b.Settings,
+                SeedText = b.SeedText, Seed = b.Seed, ImportanceSource = b.ImportanceSource, SourcePath = path,
+            };
+            await RenderFinishedAsync();
+            ViewDrawing.IsChecked = true;
+            ShowView();
+            UpdateStats();
+            Progress.Value = 1;
+
+            string Change(string name, double a, double c) => Math.Abs(a - c) < 1e-6 ? "" : $"\n{name} {a:0.00} → {c:0.00}";
+            string changes = Change("Density", start.Density, est.Settings.Density)
+                + Change("Darkness gamma", start.DarknessGamma, est.Settings.DarknessGamma)
+                + Change("Light cutoff", start.LightCutoff, est.Settings.LightCutoff)
+                + Change("Face budget", start.FaceBudget, est.Settings.FaceBudget);
+            EstimateInfo.Text = $"Tone error {est.Before.Score:F1} → {est.After.Score:F1} points (0 = matches the photo)"
+                + (changes.Length > 0 ? changes : "\nYour settings were already the best found.")
+                + "\n\nDrawing vs photo, darkness:\n" + est.After.Describe();
+            EstimateInfo.Visibility = Visibility.Visible;
+            UndoEstimateButton.Visibility = Visibility.Visible;
+            StatusText.Text = $"Estimated in {sw.Elapsed.TotalSeconds:F0}s from {est.Renders} test drawings.";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { StatusText.Text = "Estimate failed: " + ex.Message; }
+        finally
+        {
+            _gate.Release();
+            EstimateButton.IsEnabled = true;
+            if (_cts == cts) CancelButton.IsEnabled = false;
+        }
+    }
+
+    async void UndoEstimate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_beforeEstimate is null) return;
+        _settings = _beforeEstimate;
+        _beforeEstimate = null;
+        RefreshSliders();
+        UndoEstimateButton.Visibility = Visibility.Collapsed;
+        EstimateInfo.Visibility = Visibility.Collapsed;
+        await GenerateAsync();
+    }
+
     void Cancel_Click(object sender, RoutedEventArgs e)
     {
         _cts?.Cancel();

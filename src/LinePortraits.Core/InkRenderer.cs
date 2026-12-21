@@ -94,6 +94,15 @@ public sealed class InkRenderer
         }
     }
 
+    /// <summary>Per-pixel darkness, 1 − mean of R, G, B (0 = paper, 1 = black).</summary>
+    public float[] Darkness()
+    {
+        var d = new float[Width * Height];
+        for (int i = 0; i < d.Length; i++)
+            d[i] = 1 - (_rgb[i * 3] + _rgb[i * 3 + 1] + _rgb[i * 3 + 2]) / 3;
+        return d;
+    }
+
     /// <summary>Copy to a BGRA32 buffer (WPF / OpenCV friendly).</summary>
     public void CopyToBgra(byte[] dst)
     {

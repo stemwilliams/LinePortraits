@@ -14,7 +14,8 @@ The line is a momentum-driven random walk. It scribbles densely where the image 
    ```
 
 3. Open a photo (Ctrl+O, or drop a file on the window). Adjust the sliders; with auto-regenerate on, the drawing updates half a second after each change. Hover over a setting to see what lowering or raising it does; click its name, or press **F1**, for the full help, including a getting-started guide.
-4. Press **Replay** to watch the line build up, then **Export SVG + log** (Ctrl+S).
+4. Press **Estimate tone settings** to have the app find tone settings that match the photo (about a minute; **Undo estimate** goes back).
+5. Press **Replay** to watch the line build up, then **Export SVG + log** (Ctrl+S).
 
 Requires the .NET 9 SDK on Windows.
 
@@ -54,6 +55,25 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
 - **Catchlights:** small bright highlights in each eye are found relative to their surroundings. The line steers around them, keeping a white spot at least *Catchlight size* across.
 - **Stopping:** when the remaining darkness falls below *Stop at remaining*, or *Max path length* is spent.
 
+## Estimating tone settings
+
+**Estimate tone settings** (and `--estimate` on the command line) searches the tone settings for the open photo:
+
+- **Score:** the drawing is rendered with the real pen width, and in each region its mean darkness is compared with the photo's. The regions are pupils, eyelids, brows, mouth and face skin, then hair, neck/clothes, background and the whole picture, weighted in that order of importance. With no face found, a 3×3 grid is used. The tone error is the weighted root-mean-square miss in percentage points.
+- **Search:** *Density* (extended further if the best value is at the end of the range), then *Darkness gamma* × *Light cutoff*, then *Density* again, then *Face budget*. About 18 drawings in all, rendered in parallel, so it takes 25 s (mono) to about a minute (CMYK) on 16 cores.
+- **Only tone settings are changed.** Style settings (Turn noise, Momentum, Hair flow…) have no right answer to measure.
+- **It uses one seed**, so differences of a point or so between candidates are noise.
+
+On the test photos (CMYK, seed "hello"):
+
+| Photo | Tone error before → after | Changes |
+|---|---|---|
+| Older woman, plum hair | 4.5 → 3.4 | Density 1.0 → 1.75; face 51% → 56% against 56% |
+| Mono, same photo | 4.7 → 2.5 | Density 1.36, gamma 1.95, cutoff 0.13 |
+| Young man, beard, light background (seed = file name) | 7.7 → 4.4 | Density 1.54, gamma 1.12; face 25% → 31% against 37%, hair 75% against 71% |
+
+What is left is mostly a trade-off between regions that these settings can't separate: on the second photo, more ink for the pale skin also overdarkens the hair and shirt. *Density* is capped at 2: without the cap it climbed to 3 on that photo, filling the hair and shirt in solid black (the score can't see lost texture) and lengthening the plot, and it still scored worse (5.5) than the capped search.
+
 ## Reproducibility
 
 Every drawing is seeded from the **seed message**: the same photo, settings and message always produce the same drawing, and a different message gives a different one.
@@ -81,11 +101,12 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 | `--strength 0..1` | Legibility dial |
 | `--out name` | Output base name |
 | `--scale n` | Preview pixels per working pixel |
+| `--estimate` | Search tone settings first; prints the report and writes `<out>_estimate.json` |
 
 ## Known limitations
 
 - The pupils come out lighter than the photo: about 78–80% ink in CMYK and 74–77% in mono, against 90% on the test photo. The eyelids now match it (CMYK, ten seeds: 52% and 70.5% against 51% and 70%; mono: 45% and 68%). Single seeds still vary by several points.
-- The face comes out lighter than the photo: about 52% ink in CMYK and 48.5% in mono, against 56% on the test photo. Raise *Density* to compensate.
+- With default settings the face comes out lighter than the photo: about 52% ink in CMYK and 48.5% in mono, against 56% on the test photo. *Estimate tone settings* fixes most of this.
 - Small rings are sometimes traced over and over, mostly in dense areas such as hair. The lap limit reduces them but doesn't remove them.
 - The face budget biases where the line goes next but doesn't enforce the share. Each pen's budget is also capped by how much of its darkness is in the face.
 - Hair strokes need the face-parsing model; without it, hair is scribbled like everything else. The strand directions are only as good as the photo: on a small photo, or very curly or blurred hair, they come out patchy and the strokes wander. In CMYK the coloured pens still loop underneath the strands, so the effect is clearest in mono.

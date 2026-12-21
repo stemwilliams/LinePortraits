@@ -189,7 +189,72 @@ public static class FaceImportance
         return new ImportanceMap(
             new Raster(W, H, MatBytes.GetFloats(importance)),
             new Raster(W, H, MatBytes.GetFloats(protectF)),
-            parts is null ? "face-landmarks" : "face-parts") { Hair = hair, Flow = flow };
+            parts is null ? "face-landmarks" : "face-parts")
+        {
+            Hair = hair, Flow = flow,
+            Regions = ToneRegions(W, H, p, eyeWidth, oval, parts),
+        };
+    }
+
+    /// <summary>
+    /// Regions for scoring a drawing's tone (the Estimate button): the features that make the likeness
+    /// count most. Pupils and lids are small, so they come from the landmarks; skin, hair and the rest
+    /// from face parsing when it's available.
+    /// </summary>
+    static List<ToneRegion> ToneRegions(int W, int H, Point2f[] p, double eyeWidth, Point[] oval, Mat? parts)
+    {
+        var list = new List<ToneRegion>();
+        var white = Scalar.All(255);
+        Point P(Point2f q) => new((int)Math.Round(q.X), (int)Math.Round(q.Y));
+        Point[] Pts(int a, int b) => p[a..(b + 1)].Select(P).ToArray();
+        int thick = Math.Max(2, (int)(eyeWidth * 0.3));
+
+        void Add(string name, double weight, Action<Mat> draw, Mat? minus = null)
+        {
+            using var m = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+            draw(m);
+            if (minus is not null) m.SetTo(Scalar.All(0), minus);
+            using var f = new Mat();
+            m.ConvertTo(f, MatType.CV_32FC1, 1 / 255.0);
+            list.Add(new ToneRegion(name, new Raster(W, H, MatBytes.GetFloats(f)), weight));
+        }
+
+        // Pupil and iris: a disc at each eye's centre.
+        var eyeL = Pts(36, 41); var eyeR = Pts(42, 47);
+        Point Centre(Point[] e) => new((int)e.Average(q => q.X), (int)e.Average(q => q.Y));
+        int pr = Math.Max(2, (int)Math.Round(eyeWidth * 0.17));
+        Add("Pupils", 1.5, m => { Cv2.Circle(m, Centre(eyeL), pr, white, -1); Cv2.Circle(m, Centre(eyeR), pr, white, -1); });
+
+        // Upper lids: the band between the upper lid line and a copy lifted by a third of an eye width.
+        int lift = Math.Max(2, (int)Math.Round(eyeWidth * 0.33));
+        Point[] Lid(int a, int b) { var up = Pts(a, b); return up.Concat(up.Reverse().Select(q => new Point(q.X, q.Y - lift))).ToArray(); }
+        Add("Eyelids", 1.5, m => Cv2.FillPoly(m, new[] { Lid(36, 39), Lid(42, 45) }, white));
+
+        Add("Brows", 1, m => Cv2.Polylines(m, new[] { Pts(17, 21), Pts(22, 26) }, false, white, thick));
+        Add("Mouth", 1, m => Cv2.FillPoly(m, new[] { Pts(48, 59) }, white));
+
+        // Features, so "Face" is the skin between them.
+        using var features = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.FillPoly(features, new[] { eyeL, eyeR, Pts(48, 59) }, white);
+        Cv2.Polylines(features, new[] { eyeL, eyeR }, true, white, thick);
+        Cv2.Polylines(features, new[] { Pts(17, 21), Pts(22, 26) }, false, white, thick);
+
+        if (parts is not null)
+        {
+            using var skin = FaceParser.Mask(parts, FacePart.Skin, FacePart.Nose);
+            Add("Face", 2, m => skin.CopyTo(m), features);
+            using var hairM = FaceParser.Mask(parts, FacePart.Hair, FacePart.Hat);
+            Add("Hair", 1, m => hairM.CopyTo(m));
+            using var body = FaceParser.Mask(parts, FacePart.Neck, FacePart.Necklace, FacePart.Cloth, FacePart.EarL, FacePart.EarR);
+            Add("Neck/clothes", 0.5, m => body.CopyTo(m));
+            using var bg = FaceParser.Mask(parts, FacePart.Background);
+            Add("Background", 0.5, m => bg.CopyTo(m));
+        }
+        else
+            Add("Face", 2, m => Cv2.FillPoly(m, new[] { oval }, white), features);
+
+        list.Add(new ToneRegion("Whole", new Raster(W, H, 1f), 1));
+        return list;
     }
 
     /// <summary>

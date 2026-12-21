@@ -18,6 +18,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
           --out name            output base name (default: <photo>_line)
           --scale n             preview pixels per working pixel (default 2)
           --layers a,b          preview only these pens (e.g. black); the SVG keeps all
+          --estimate            first search tone settings that match the photo (writes <out>_estimate.json)
         """);
     return 1;
 }
@@ -28,6 +29,7 @@ string importanceArg = "face";
 string outBase = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(photo))!, Path.GetFileNameWithoutExtension(photo) + "_line");
 double scale = 2;
 string[]? onlyLayers = null; // preview only these pens, e.g. "black" or "cyan,magenta"
+bool estimate = false;
 var settings = new WalkerSettings();
 
 for (int i = 1; i < args.Length; i++)
@@ -43,6 +45,7 @@ for (int i = 1; i < args.Length; i++)
         case "--out": outBase = Next(); break;
         case "--scale": scale = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--layers": onlyLayers = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); break;
+        case "--estimate": estimate = true; break;
         default: Console.Error.WriteLine($"Unknown option {args[i]}"); return 1;
     }
 }
@@ -71,6 +74,19 @@ switch (importanceArg.ToLowerInvariant())
 if (importance.Source != "none") Overlays.SaveImportancePng(importance, outBase + "_importance.png");
 if (importance.Protect is { } prot)
     Console.WriteLine($"Catchlights: {prot.Data.Count(v => v > 0.5f)} protected pixels");
+
+if (estimate)
+{
+    var est = SettingsEstimator.Estimate(img.Source, importance, settings, seedText,
+        new EstimateProgress(p => Console.Write($"\r{p.stage,-16} {p.done}/{p.total} renders   ")));
+    Console.WriteLine();
+    foreach (var s in est.Steps) Console.WriteLine("  " + s);
+    Console.WriteLine($"Tone score {est.Before.Score:F1} -> {est.After.Score:F1} ({est.Renders} renders, {sw.Elapsed.TotalSeconds:F0}s)");
+    Console.WriteLine("Before:\n" + est.Before.Describe());
+    Console.WriteLine("After:\n" + est.After.Describe());
+    settings = est.Settings;
+    File.WriteAllText(outBase + "_estimate.json", settings.ToJson());
+}
 
 int lastPct = -1;
 var drawing = PortraitGenerator.Generate(img.Source, importance, settings, seedText, photo,
@@ -109,6 +125,11 @@ r.CopyToBgra(buf);
 Overlays.SaveBgra(buf, r.Width, r.Height, outBase + ".png");
 Console.WriteLine($"Wrote {outBase}.svg/.png/.json in {sw.Elapsed.TotalSeconds:F1}s");
 return 0;
+
+sealed class EstimateProgress(Action<(int done, int total, string stage)> a) : IProgress<(int done, int total, string stage)>
+{
+    public void Report((int done, int total, string stage) value) => a(value);
+}
 
 sealed class ConsoleProgress(Action<(int layer, int layers, double f)> a) : IProgress<(int layer, int layers, double f)>
 {

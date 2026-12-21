@@ -66,7 +66,8 @@ public sealed class HelpWindow : Window
             "Choose Mono or CMYK under Colour.",
             "Check the face was found: the note under Importance map says so, and the Importance overlay view shows it (bright = important, cyan dots = protected catchlights).",
             "Set Paper & pen to your real paper size and pen width, so the tone of the plot matches the preview.",
-            "Adjust the look: start with Legibility, Density and Turn noise. Hover over any setting for what it does, or click its name for its entry here.",
+            "Press Estimate tone settings to let the app find Density, Darkness gamma, Light cutoff and Face budget values that match the photo's tone (about a minute). Undo estimate goes back.",
+            "Adjust the look: start with Legibility and Turn noise. Hover over any setting for what it does, or click its name for its entry here.",
             "Try a few seed messages: each gives a different drawing of the same photo with the same settings.",
             "Use Replay to watch the line being drawn, and the thumbnail test (bottom right) to check the likeness still reads when small.",
             "Export SVG + log… (Ctrl+S) for the plotter. The .json log holds the seed and every setting, so Load settings… can recreate the plot exactly."));
@@ -76,6 +77,7 @@ public sealed class HelpWindow : Window
         doc.Blocks.Add(Term("Seed message", "Any text. The same photo, settings and message always give the same drawing; change it for a different one."));
         doc.Blocks.Add(Term("Colour", "Mono: one black pen, drawn from the photo's brightness. CMYK: the photo is split into four pens; each walks its own continuous line."));
         doc.Blocks.Add(Term("Importance map", "Which areas get more care. Face landmarks finds the face, eyes, brows, nose and mouth (it needs the model files in the models folder, and works for front-facing faces), and falls back to Edge density if no face is found. If the optional face-parsing model is installed, it also outlines the skin exactly and separates hair, ears, neck and clothes (the note under the menu says so), and the hair is drawn with strokes that follow the strands (see Hair flow). Edge density marks busy, detailed areas. None draws everything alike. Load greyscale PNG uses your own map: white = important."));
+        doc.Blocks.Add(Term("Estimate tone settings", "Draws the photo about 18 times with different tone settings, side by side on all your processor cores, and keeps the one whose drawing best matches the photo's darkness. Regions that matter for a likeness count most: pupils, eyelids, brows, mouth and face skin, then hair, clothes and background (with no face found, a 3×3 grid). The result lists the changes and, for each region, the drawing's darkness against the photo's: + too dark, − too light. The tone error is the weighted average miss, in percentage points; 0 would be a perfect match. Only Density (up to 2, beyond which darks fill in solid and plots get long), Darkness gamma, Light cutoff and Face budget are changed: style settings have no right answer to measure. A good tone match isn't a guarantee of a good drawing, so judge the result, and Undo estimate if you preferred it before. It uses the current seed message, so another seed may favour slightly different values."));
         doc.Blocks.Add(Term("Replay", "Animates the line in plotting order. Speed sets how many points are drawn per frame; Show finished jumps to the end."));
         doc.Blocks.Add(Term("View", "Drawing, the original Photo, or the Importance overlay."));
         doc.Blocks.Add(Term("Output", "Export SVG + log writes the plot (.svg in millimetres, one Inkscape layer per pen), the log (.json) and the preview (.png). Save and Load settings keep your favourite settings; Defaults resets all sliders (keeping the colour mode)."));
@@ -105,7 +107,7 @@ public sealed class HelpWindow : Window
 
         // Troubleshooting
         doc.Blocks.Add(H2("If the drawing…"));
-        doc.Blocks.Add(Term("is too dark or too light overall", "Density first. Darkness gamma and Light cutoff change the balance between shadows and mid-tones."));
+        doc.Blocks.Add(Term("is too dark or too light overall", "Try Estimate tone settings. By hand: Density first; Darkness gamma and Light cutoff change the balance between shadows and mid-tones."));
         doc.Blocks.Add(Term("doesn't look like the person", "Raise Legibility and Edge following; check the Importance overlay shows the face. Try a few seeds."));
         doc.Blocks.Add(Term("has blobs at the pupils or nostrils", "Raise Containment; lower Attraction."));
         doc.Blocks.Add(Term("is too loopy or curly", "Lower Momentum or Turn noise; raise Light damping."));

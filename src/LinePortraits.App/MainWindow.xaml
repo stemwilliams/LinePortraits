@@ -45,6 +45,13 @@
                         <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsEnabled="False"/>
                         <Button Content="Help" Click="Help_Click" ToolTip="F1. Getting started, and what every setting does."/>
                     </WrapPanel>
+                    <WrapPanel>
+                        <Button x:Name="EstimateButton" Content="Estimate tone settings" Click="Estimate_Click"
+                                ToolTip="Tries different Density, Darkness gamma, Light cutoff and Face budget values and keeps the ones whose drawing best matches the photo's tone (pupils, lids, face, hair…). About a minute. Style settings are left alone."/>
+                        <Button x:Name="UndoEstimateButton" Content="Undo estimate" Click="UndoEstimate_Click" Visibility="Collapsed"
+                                ToolTip="Go back to the settings you had before estimating."/>
+                    </WrapPanel>
+                    <TextBlock x:Name="EstimateInfo" TextWrapping="Wrap" Foreground="#555" FontFamily="Consolas" FontSize="11" Visibility="Collapsed" Margin="0,0,0,4"/>
                     <CheckBox x:Name="AutoRegen" Content="Regenerate when a setting changes" IsChecked="True" Margin="0,2,0,0"/>
 
                     <TextBlock Style="{StaticResource Header}" Text="Seed message"/>
