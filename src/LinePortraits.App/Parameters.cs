@@ -1,0 +1,139 @@
+using LinePortraits.Core;
+
+namespace LinePortraits.App;
+
+/// <summary>One adjustable setting: its slider range and its help text.</summary>
+/// <param name="What">What the setting is, in one or two sentences.</param>
+/// <param name="Lower">What you see when you lower it.</param>
+/// <param name="Higher">What you see when you raise it.</param>
+public sealed record ParamSpec(string Group, string Property, string Label, double Min, double Max,
+    string What, string Lower, string Higher, bool IsInt = false)
+{
+    public System.Reflection.PropertyInfo Prop { get; } = typeof(WalkerSettings).GetProperty(Property)!;
+    public double Default => Convert.ToDouble(Prop.GetValue(new WalkerSettings()), System.Globalization.CultureInfo.InvariantCulture);
+}
+
+/// <summary>
+/// The parameter list: drives the generated sliders, their tooltips and the Help window,
+/// so the help can't drift away from the controls.
+/// </summary>
+public static class Parameters
+{
+    public static readonly (string Group, string About)[] Groups =
+    [
+        ("Walk", "How the line moves: step length, turning and steering. These set the character of the scribble."),
+        ("Tone", "How much ink goes where. These set how dark the drawing is and how closely it follows the photo's tones."),
+        ("Face", "How the face is treated differently from the rest. They need an importance map (Face landmarks or Edge density)."),
+        ("Colour", "CMYK mode only: how the photo's colour is split between the four pens."),
+        ("Paper & pen", "The physical plot. Set these to match your paper and pen: the tone model uses them to decide how many passes the line needs."),
+    ];
+
+    public static readonly ParamSpec[] All =
+    [
+        // ---- Walk
+        new("Walk", nameof(WalkerSettings.BaseStep), "Base step", 0.5, 5,
+            "Length of each step of the line, in working pixels. Dark areas shorten it, light areas lengthen it.",
+            "A finer, more detailed and wigglier line. Slower to generate and more points to plot.",
+            "A coarser, more open line with angular corners in tight curves. Faster."),
+        new("Walk", nameof(WalkerSettings.LightStepMultiplier), "Light-area stride", 1, 8,
+            "How much longer the steps get in light areas than in dark ones.",
+            "Light areas get the same short, busy steps as the shadows: more even texture, more ink in the highlights.",
+            "Long sweeping runs across the highlights: crisper contrast, but can look streaky."),
+        new("Walk", nameof(WalkerSettings.TurnNoise), "Turn noise", 0, 1,
+            "How much the line turns at random in dark areas.",
+            "Smoother, flowing curves; shadows are built from long strokes.",
+            "A tighter, more nervous scribble; shadows look busier and darker locally."),
+        new("Walk", nameof(WalkerSettings.Momentum), "Momentum", 0, 0.98,
+            "How long a turn keeps going once it starts.",
+            "Jittery, zig-zag line.",
+            "Round loops and spirals (a lap limit still stops the line circling the same ring)."),
+        new("Walk", nameof(WalkerSettings.LightDamping), "Light damping", 0, 0.95,
+            "How quickly the turning dies away in light areas.",
+            "The line keeps curling in light areas, so highlights get loops too.",
+            "Straight, calm sweeps through the highlights between dark areas."),
+        new("Walk", nameof(WalkerSettings.Attraction), "Attraction", 0, 1.5,
+            "Pull towards nearby darkness that still needs ink.",
+            "The line wanders more freely; dark shapes have softer, less faithful edges.",
+            "The line hugs dark areas and fills them more cleanly, but can orbit them."),
+        new("Walk", nameof(WalkerSettings.Containment), "Containment", 0, 1,
+            "How firmly the line turns back at the edge of a dark area instead of looping out over the lighter skin around it.",
+            "Loops swing out of dark features: pupils and nostrils spread into blobs, and thin lighter strips such as eyelids fill in.",
+            "Dark shapes stay tight and light strips stay light, with hairpin turns at the edges; can look angular."),
+
+        // ---- Tone
+        new("Tone", nameof(WalkerSettings.DarknessGamma), "Darkness gamma", 0.5, 3,
+            "Shapes the photo's tones before drawing. 1 = as photographed.",
+            "Mid-tones get more ink: a flatter, darker, softer drawing.",
+            "Ink is concentrated in the shadows: more contrast, lighter mid-tones."),
+        new("Tone", nameof(WalkerSettings.LightCutoff), "Light cutoff", 0, 0.7,
+            "Tones lighter than this are left as bare paper.",
+            "Pale skin gets some line too: softer shading, darker overall.",
+            "More white paper and a more graphic look; subtle shading is lost."),
+        new("Tone", nameof(WalkerSettings.Density), "Density", 0.3, 3,
+            "Overall darkness. At 1 the plotted tone matches the photo for the pen width and paper size set below.",
+            "Lighter drawing, shorter line, quicker plot.",
+            "Darker drawing, longer line, longer plot."),
+        new("Tone", nameof(WalkerSettings.PenRadius), "Coverage radius", 0.7, 5,
+            "How wide a band of darkness each pass of the line uses up, in working pixels.",
+            "Lines pack closer together: denser, darker and more detailed, with a longer path.",
+            "Lines are spaced further apart: a more open, lighter drawing."),
+        new("Tone", nameof(WalkerSettings.PathLength), "Max path length", 50, 2000,
+            "Safety cap on each pen's line, in multiples of the image's long side. It only matters if a pen hits it (completion in the stats stays low).",
+            "Pens may stop before the drawing is finished: lighter, patchy result.",
+            "Lets pens finish; only slower if they were hitting the cap.", true),
+        new("Tone", nameof(WalkerSettings.CompletionThreshold), "Stop at remaining", 0.01, 0.3,
+            "Each pen stops when this fraction of its darkness is still un-inked.",
+            "Pens chase the last scraps: slightly darker, but more travel lines across the page.",
+            "Pens stop sooner: lighter and cleaner, but some areas stay under-drawn."),
+
+        // ---- Face
+        new("Face", nameof(WalkerSettings.ImportanceStrength), "Legibility", 0, 1,
+            "How differently important areas (the face, eyes, mouth) are drawn: shorter steps, calmer turns, edge following and extra passes on dark features.",
+            "Everything is drawn alike: a pure scribble that can lose the likeness.",
+            "A crisper, more recognisable face, with denser detail at the eyes and mouth."),
+        new("Face", nameof(WalkerSettings.FaceBudget), "Face budget", 0.1, 0.9,
+            "Target share of the line spent inside the face. Each pen's share is capped by how much of its darkness is in the face.",
+            "More of the line goes to hair, clothes and background.",
+            "More of the line goes to the face."),
+        new("Face", nameof(WalkerSettings.EdgeFollow), "Edge following", 0, 1,
+            "Tendency to run along edges (eyelids, lips, nose) in important areas.",
+            "The line crosses features at random: softer, more painterly features.",
+            "Features are traced: crisper eyes and mouth, but they can look outlined."),
+        new("Face", nameof(WalkerSettings.CatchlightMm), "Catchlight size (mm)", 0, 3,
+            "Minimum size of the white spot kept at each eye highlight; the line steers around it. 0 = the size detected in the photo.",
+            "Smaller highlights; at 0 a tiny catchlight may vanish in the line.",
+            "Bigger white spots: livelier, glassier eyes; too big looks odd."),
+
+        // ---- Colour
+        new("Colour", nameof(WalkerSettings.BlackGeneration), "Black generation", 0, 1,
+            "How much of the grey in each colour is drawn with the black pen instead of cyan, magenta and yellow together.",
+            "Shadows are built from C, M and Y: warmer and more colourful, less black line.",
+            "The black pen does more of the dark work: neutral, punchier shadows, less colour."),
+        new("Colour", nameof(WalkerSettings.LayerVariation), "Layer variation", 0, 0.5,
+            "How differently each of the four pens walks (step, turn noise, momentum, attraction).",
+            "The four pens move alike, so their lines look similar.",
+            "Each pen has its own character, so the colours look more varied."),
+
+        // ---- Paper & pen
+        new("Paper & pen", nameof(WalkerSettings.PenWidthMm), "Pen width (mm)", 0.1, 1.5,
+            "Width of the line your pen actually draws. Drives the preview and the tone model.",
+            "A finer pen: more passes and a longer plot for the same tone.",
+            "A bolder pen: fewer passes, a more open, graphic line."),
+        new("Paper & pen", nameof(WalkerSettings.PaperWidthMm), "Paper width (mm)", 100, 600,
+            "Paper width. A4 = 210, A3 = 297.",
+            "A smaller drawing: each pen line covers more of it, so fewer passes.",
+            "A larger drawing: more passes and a longer plot.", true),
+        new("Paper & pen", nameof(WalkerSettings.PaperHeightMm), "Paper height (mm)", 100, 850,
+            "Paper height. A4 = 297, A3 = 420.",
+            "A smaller drawing: fewer passes.",
+            "A larger drawing: more passes and a longer plot.", true),
+        new("Paper & pen", nameof(WalkerSettings.MarginMm), "Margin (mm)", 0, 50,
+            "Blank border around the drawing.",
+            "The drawing fills more of the sheet.",
+            "A wider white border and a smaller drawing.", true),
+        new("Paper & pen", nameof(WalkerSettings.WorkingSize), "Working size (px)", 300, 1600,
+            "Long side of the image the line is simulated on. Steps and coverage radius are measured in these pixels.",
+            "Faster to generate, but coarser: fewer, larger loops relative to the face.",
+            "Finer detail and smaller loops relative to the face (sharper eyes), but slower.", true),
+    ];
+}

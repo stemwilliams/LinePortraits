@@ -14,43 +14,8 @@ namespace LinePortraits.App;
 
 public partial class MainWindow : Window
 {
-    // ---- Parameter list: drives the generated sliders ----------------------------
-    sealed record ParamSpec(string Group, string Property, string Label, double Min, double Max, string Tip, bool IsInt = false)
-    {
-        public System.Reflection.PropertyInfo Prop { get; } = typeof(WalkerSettings).GetProperty(Property)!;
-    }
-
-    static readonly ParamSpec[] Specs =
-    [
-        new("Walk", nameof(WalkerSettings.BaseStep), "Base step", 0.5, 5, "Step length in px. Darkness and importance shorten it."),
-        new("Walk", nameof(WalkerSettings.LightStepMultiplier), "Light-area stride", 1, 8, "How much longer steps get in light areas: sweeping runs."),
-        new("Walk", nameof(WalkerSettings.TurnNoise), "Turn noise", 0, 1, "Random turning per step in dark areas. Higher = tighter scribble."),
-        new("Walk", nameof(WalkerSettings.Momentum), "Momentum", 0, 0.98, "How long a turn persists. Higher = rounder, loopier curves."),
-        new("Walk", nameof(WalkerSettings.LightDamping), "Light damping", 0, 0.95, "How quickly turning settles in light areas. Higher = straighter sweeps."),
-        new("Walk", nameof(WalkerSettings.Attraction), "Attraction", 0, 1.5, "Pull towards nearby un-inked darkness."),
-        new("Walk", nameof(WalkerSettings.Containment), "Containment", 0, 1, "Turn back at the edge of a dark area instead of looping out over it. Keeps pupils from spreading into blobs."),
-
-        new("Tone", nameof(WalkerSettings.DarknessGamma), "Darkness gamma", 0.5, 3, "Above 1 pushes ink into the shadows."),
-        new("Tone", nameof(WalkerSettings.LightCutoff), "Light cutoff", 0, 0.7, "Tones lighter than this are left as paper."),
-        new("Tone", nameof(WalkerSettings.Density), "Density", 0.3, 3, "1 = tone matches the photo for this pen and paper. Higher = darker, more passes."),
-        new("Tone", nameof(WalkerSettings.PenRadius), "Coverage radius", 0.7, 5, "Radius (px) the pen erases darkness over. Larger = more open line."),
-        new("Tone", nameof(WalkerSettings.PathLength), "Max path length", 50, 2000, "Cap per pen, in multiples of the image's long side.", true),
-        new("Tone", nameof(WalkerSettings.CompletionThreshold), "Stop at remaining", 0.01, 0.3, "Stop when this fraction of the darkness is still un-inked."),
-
-        new("Face", nameof(WalkerSettings.ImportanceStrength), "Legibility", 0, 1, "0 = pure scribble, 1 = crisp likeness."),
-        new("Face", nameof(WalkerSettings.FaceBudget), "Face budget", 0.1, 0.9, "Target share of the line spent inside the face."),
-        new("Face", nameof(WalkerSettings.EdgeFollow), "Edge following", 0, 1, "Follow eyelid and lip edges in important areas."),
-        new("Face", nameof(WalkerSettings.CatchlightMm), "Catchlight size (mm)", 0, 3, "Minimum white spot kept at each eye highlight; the line steers around it. 0 = exact detected size."),
-
-        new("Colour", nameof(WalkerSettings.BlackGeneration), "Black generation", 0, 1, "How much grey moves from C, M, Y into the black pen."),
-        new("Colour", nameof(WalkerSettings.LayerVariation), "Layer variation", 0, 0.5, "How differently each CMYK pen walks."),
-
-        new("Paper & pen", nameof(WalkerSettings.PenWidthMm), "Pen width (mm)", 0.1, 1.5, "Physical line width. Drives the preview and the tone model."),
-        new("Paper & pen", nameof(WalkerSettings.PaperWidthMm), "Paper width (mm)", 100, 600, "A4 = 210, A3 = 297.", true),
-        new("Paper & pen", nameof(WalkerSettings.PaperHeightMm), "Paper height (mm)", 100, 850, "A4 = 297, A3 = 420.", true),
-        new("Paper & pen", nameof(WalkerSettings.MarginMm), "Margin (mm)", 0, 50, "Blank border around the drawing.", true),
-        new("Paper & pen", nameof(WalkerSettings.WorkingSize), "Working size (px)", 300, 1600, "Long side of the simulation image. Higher = finer, slower.", true),
-    ];
+    // Sliders, tooltips and the Help window are all generated from Parameters.All.
+    static readonly ParamSpec[] Specs = Parameters.All;
 
     const double PreviewScale = 2.0;
 
@@ -105,7 +70,8 @@ public partial class MainWindow : Window
                 group = spec.Group;
                 ParamPanel.Children.Add(new TextBlock { Text = group, Style = (Style)FindResource("Header") });
             }
-            var label = new TextBlock { Text = spec.Label, ToolTip = spec.Tip };
+            var label = new TextBlock { Text = spec.Label, ToolTip = ToolTipFor(spec), Cursor = System.Windows.Input.Cursors.Help };
+            label.MouseLeftButtonUp += (_, _) => HelpWindow.Show(this, spec.Property);
             var value = new TextBlock { HorizontalAlignment = HorizontalAlignment.Right, Foreground = Brushes.Gray, FontFamily = new FontFamily("Consolas") };
             var head = new DockPanel();
             DockPanel.SetDock(value, Dock.Right);
@@ -113,7 +79,7 @@ public partial class MainWindow : Window
             head.Children.Add(label);
             var slider = new Slider
             {
-                Minimum = spec.Min, Maximum = spec.Max, ToolTip = spec.Tip,
+                Minimum = spec.Min, Maximum = spec.Max, ToolTip = ToolTipFor(spec),
                 IsSnapToTickEnabled = spec.IsInt, TickFrequency = spec.IsInt ? 1 : (spec.Max - spec.Min) / 200,
                 Margin = new Thickness(0, 0, 0, 4),
             };
@@ -125,12 +91,35 @@ public partial class MainWindow : Window
                 value.Text = Format(spec);
                 ScheduleRegen();
             };
+            ToolTipService.SetShowDuration(label, 60_000);
+            ToolTipService.SetShowDuration(slider, 60_000);
             ParamPanel.Children.Add(head);
             ParamPanel.Children.Add(slider);
             _sliders.Add((spec, slider, value));
         }
         RefreshSliders();
     }
+
+    /// <summary>What the setting does, and what lowering and raising it does.</summary>
+    static object ToolTipFor(ParamSpec spec)
+    {
+        TextBlock Line(string text, Brush? accent = null, string? lead = null)
+        {
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 340, Margin = new Thickness(0, 2, 0, 0) };
+            if (lead is not null) t.Inlines.Add(new System.Windows.Documents.Run(lead) { Foreground = accent, FontWeight = FontWeights.SemiBold });
+            t.Inlines.Add(new System.Windows.Documents.Run(text));
+            return t;
+        }
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock { Text = spec.Label, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(Line(spec.What));
+        panel.Children.Add(Line(spec.Lower, Brushes.SteelBlue, "▼ Lower: "));
+        panel.Children.Add(Line(spec.Higher, Brushes.SteelBlue, "▲ Higher: "));
+        panel.Children.Add(new TextBlock { Text = "Click the name for more help (F1).", Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 4, 0, 0) });
+        return panel;
+    }
+
+    void Help_Click(object sender, RoutedEventArgs e) => HelpWindow.Show(this);
 
     string Format(ParamSpec spec)
     {
@@ -369,6 +358,7 @@ public partial class MainWindow : Window
     async Task OpenPhoto(string path)
     {
         _photoPath = path;
+        GettingStarted.Visibility = Visibility.Collapsed;
         Title = $"Line Portraits – {Path.GetFileName(path)}";
         if (SeedBox.Text is "" or "hello") { _suppress = true; SeedBox.Text = Path.GetFileNameWithoutExtension(path); _suppress = false; }
         await GenerateAsync();

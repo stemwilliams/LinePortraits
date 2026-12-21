@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 
 namespace LinePortraits.Core;
 
@@ -9,7 +9,7 @@ public sealed class InkLayer
     public required List<Vector2> Points { get; init; }
     /// <summary>Fraction of the layer's darkness that was inked (0..1).</summary>
     public double Completion { get; init; }
-    /// <summary>Fraction of path length spent inside the face (importance â‰¥ 0.3).</summary>
+    /// <summary>Fraction of path length spent inside the face (importance ≥ 0.3).</summary>
     public double FaceShare { get; init; }
     /// <summary>The face budget this pen aimed for (setting capped by its darkness share in the face).</summary>
     public double FaceBudget { get; init; }
@@ -23,11 +23,13 @@ public sealed class InkLayer
 /// Per step:
 ///   demand d = max(0, darkness - coverage)          (coverage = ink already laid down)
 ///   w        = importance * strength
-///   step     = baseStep * lerp(lightMult, 0.6, âˆšd) * lerp(1, 0.35, w)
+///   step     = baseStep * lerp(lightMult, 0.6, √d) * lerp(1, 0.35, w)
 ///   turn     = momentum-smoothed Gaussian noise, scaled by darkness and by lerp(1, 0.5, w)
 ///   steer    : towards un-inked darkness ahead, along image edges in important areas,
-///              towards a "where next" target when the local area is used up
-///   deposit  : coverage += inkPerPass * lerp(1, 0.5, w)  (slower erasing = more revisits)
+///              towards a "where next" target when the local area is used up (travelling
+///              through this pen's darkness rather than over pale paper)
+///   deposit  : coverage = 1 - (1 - coverage)(1 - a),  a = inkPerPass * lerp(1, 0.3, w * darkness)
+///              (saturating like real ink; important dark features count passes for less, so get more)
 ///
 /// The walk ends when the path budget is spent or the remaining darkness falls below the threshold.
 /// </summary>
@@ -54,6 +56,26 @@ public sealed class Walker
     readonly List<Vector2> _catchlights = [];
     /// <summary>Squared radius around a catchlight where edge following is off (its edge would make the line orbit it).</summary>
     readonly double _quietR2;
+
+    /// <summary>How many times each target cell has been chosen: repeat trips to the same scraps cost more.</summary>
+    readonly int[] _cellVisits;
+    /// <summary>A pixel with less darkness than this, for this pen, is pale paper: any line there is unwanted ink.</summary>
+    const float Pale = 0.04f;
+    /// <summary>Pale length (px) of a trip at which its target's score is quartered.</summary>
+    const double PaleTripScale = 3;
+    /// <summary>How hard travel bends towards this pen's darkness and away from pale paper.</summary>
+    const double TravelDarkPull = 0.5;
+    /// <summary>Score divisor per repeat visit to a cell: 1 + k·visits².</summary>
+    const double RevisitPenalty = 0.5;
+
+    /// <summary>Fraction of its ink a pass counts for on a fully dark, fully important pixel.</summary>
+    const double DarkFeatureDiscount = 0.3;
+
+    /// <summary>While working, a step onto skin with less than this fraction of the darkness here turns back.</summary>
+    const float LighterRatio = 0.6f;
+
+    bool IsPale(double x, double y) =>
+        x < 0 || y < 0 || x >= _w || y >= _h || _dark[(int)y * _w + (int)x] < Pale;
 
     bool NearCatchlight(double x, double y)
     {
@@ -125,6 +147,7 @@ public sealed class Walker
 
         _cw = (_w + Cell - 1) / Cell; _ch = (_h + Cell - 1) / Cell;
         _cellDemand = new double[_cw * _ch];
+        _cellVisits = new int[_cw * _ch];
         for (int y = 0; y < _h; y++)
             for (int x = 0; x < _w; x++)
                 _cellDemand[(y / Cell) * _cw + x / Cell] += _dark[y * _w + x];
@@ -248,6 +271,24 @@ public sealed class Walker
                 heading = TurnToward(heading, Math.Atan2(gys, gxs), amt);
             }
 
+            // ---- Travel through darkness: on the way to a target, bend towards this pen's darkness
+            // (inked already or not) and away from pale paper, where a crossing adds ink the photo
+            // doesn't have. A thin pale strip between two dark areas (an eyelid between brow and eye)
+            // otherwise gets crossed on every trip between them.
+            if (travelling)
+            {
+                double tx = 0, ty = 0; int dark = 0;
+                for (int k = -3; k <= 3; k++)
+                {
+                    double a = heading + k * 0.3;
+                    double cx = Math.Cos(a), cy = Math.Sin(a);
+                    if (IsPale(px + probeR * cx, py + probeR * cy)) continue;
+                    tx += cx; ty += cy; dark++;
+                }
+                if (dark is > 0 and < 7)
+                    heading = TurnToward(heading, Math.Atan2(ty, tx), TravelDarkPull);
+            }
+
             // ---- Containment: inside a dark area that still needs ink, don't step out over its edge.
             // A loop that swings out of a small dark feature (a pupil) and back inks the lighter skin
             // around it, so the feature spreads into a blob. Turn back inside instead (a hairpin).
@@ -272,6 +313,34 @@ public sealed class Walker
                 }
             }
 
+            // ---- Tone containment: while working (not travelling), don't step onto skin much lighter
+            // than here, even once this area is inked. A thin lighter strip between two darker areas
+            // (an eyelid between brow and eye) otherwise collects the loops of both and comes out
+            // far darker than the photo.
+            double toneHold = Math.Clamp(s.Containment / 0.7, 0, 1); // full strength at the default
+            if (toneHold > 0 && !travelling && !IsPale(px, py))
+            {
+                double reach = stepLen + s.PenRadius;
+                float floor = Math.Max(Pale, LighterRatio * _dark[(int)py * _w + (int)px]);
+                bool Lighter(double x, double y) => x < 0 || y < 0 || x >= _w || y >= _h || _dark[(int)y * _w + (int)x] < floor;
+                if (Lighter(px + reach * Math.Cos(heading), py + reach * Math.Sin(heading)))
+                {
+                    for (int k = 1; k <= 6; k++)
+                    {
+                        double a1 = heading + k * (Math.PI / 6), a2 = heading - k * (Math.PI / 6);
+                        bool ok1 = !Lighter(px + reach * Math.Cos(a1), py + reach * Math.Sin(a1));
+                        bool ok2 = !Lighter(px + reach * Math.Cos(a2), py + reach * Math.Sin(a2));
+                        if (ok1 || ok2)
+                        {
+                            double a = ok1 && ok2 ? (angVel >= 0 ? a1 : a2) : ok1 ? a1 : a2;
+                            heading = TurnToward(heading, a, toneHold);
+                            angVel *= 1 - toneHold;
+                            break;
+                        }
+                    }
+                }
+            }
+
             // ---- Target pull (sweeping runs through light areas).
             if (target is { } tg)
                 heading = TurnToward(heading, Math.Atan2(tg.Y - py, tg.X - px), d < 0.04f ? 0.35 : 0.1);
@@ -283,7 +352,7 @@ public sealed class Walker
                 double mag = Math.Sqrt(ex * ex + ey * ey);
                 if (mag > 1e-3)
                 {
-                    double tang = Math.Atan2(ex, -ey); // gradient rotated 90Â°
+                    double tang = Math.Atan2(ex, -ey); // gradient rotated 90°
                     if (Math.Abs(AngleDiff(tang, heading)) > Math.PI / 2) tang += Math.PI;
                     heading = TurnToward(heading, tang, Math.Min(0.6, s.EdgeFollow * w * Math.Min(1, mag * 10)));
                 }
@@ -315,7 +384,12 @@ public sealed class Walker
             if (nx < 0.5 || nx > _w - 0.5) { heading = Math.PI - heading; angVel = -angVel; nx = Math.Clamp(nx, 0.5, _w - 0.5); }
             if (ny < 0.5 || ny > _h - 0.5) { heading = -heading; angVel = -angVel; ny = Math.Clamp(ny, 0.5, _h - 0.5); }
 
-            Deposit(px, py, nx, ny, _inkPerPass * Lerp(1, 0.5, w), s.PenRadius);
+            // Important dark features (pupils, nostrils, lip line) get extra passes: a pass there counts
+            // for less, so the line returns to build detail and depth. Weighted by the photo's darkness
+            // here, so pale skin in the face (an eyelid) isn't over-inked; a flat face discount drew
+            // the area around the eyes ~1.4x darker than the photo.
+            float darkHere = _dark[(int)py * _w + (int)px];
+            Deposit(px, py, nx, ny, _inkPerPass * Lerp(1, DarkFeatureDiscount, w * darkHere), s.PenRadius);
 
             double seg = Math.Sqrt((nx - px) * (nx - px) + (ny - py) * (ny - py));
             len += seg;
@@ -431,11 +505,36 @@ public sealed class Walker
                 }
                 double dist = Math.Sqrt((x - from.X) * (x - from.X) + (y - from.Y) * (y - from.Y));
                 score /= 1 + Math.Pow(dist / (0.07 * L), 2);
+                // Leftover scraps that keep drawing the line back are worth less each time: every
+                // return trip crosses whatever lies in between.
+                score /= 1 + RevisitPenalty * _cellVisits[c] * _cellVisits[c];
                 scores[c] = score * score; // sharpen
                 total += scores[c];
             }
         }
         if (best < 0.02 || total <= 0) return null;
+
+        // Trips over pale paper (no darkness for this pen) only add ink where the photo has none.
+        // Score the strongest candidates by how much of the straight trip there is pale; the rest
+        // are too unlikely to matter once sharpened.
+        var top = Enumerable.Range(0, scores.Length).Where(c => scores[c] > 0)
+            .OrderByDescending(c => scores[c]).Take(48).ToArray();
+        var kept = new double[scores.Length];
+        total = 0;
+        foreach (int c in top)
+        {
+            double x = (c % _cw + 0.5) * Cell, y = (c / _cw + 0.5) * Cell;
+            double dx = x - from.X, dy = y - from.Y, dist = Math.Sqrt(dx * dx + dy * dy);
+            int n = Math.Max(1, (int)dist);
+            double pale = 0;
+            for (int k = 0; k < n; k++)
+                if (IsPale(from.X + dx * k / n, from.Y + dy * k / n)) pale += dist / n;
+            double f = 1 + Math.Pow(pale / PaleTripScale, 2);
+            kept[c] = scores[c] / (f * f);
+            total += kept[c];
+        }
+        scores = kept;
+        if (total <= 0) return null;
 
         double pick = _rng.Next() * total;
         for (int c = 0; c < scores.Length; c++)
@@ -443,6 +542,7 @@ public sealed class Walker
             pick -= scores[c];
             if (pick <= 0)
             {
+                _cellVisits[c]++;
                 // Aim at the darkest reachable pixel of a few samples in the cell; never inside a
                 // catchlight, which the line can't enter (it would circle it, inking the pupil).
                 Vector2? bestPt = null; float bestD = -1;

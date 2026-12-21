@@ -23,6 +23,7 @@
         <CommandBinding Command="{x:Static ApplicationCommands.New}" Executed="Generate_Click"/>
         <CommandBinding Command="{x:Static ApplicationCommands.Open}" Executed="Open_Click"/>
         <CommandBinding Command="{x:Static ApplicationCommands.Save}" Executed="ExportSvg_Click"/>
+        <CommandBinding Command="{x:Static ApplicationCommands.Help}" Executed="Help_Click"/>
     </Window.CommandBindings>
 
     <DockPanel>
@@ -42,6 +43,7 @@
                         <Button Content="Open photo…" Click="Open_Click"/>
                         <Button x:Name="GenerateButton" Content="Generate" Click="Generate_Click" FontWeight="SemiBold" ToolTip="Ctrl+Enter"/>
                         <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsEnabled="False"/>
+                        <Button Content="Help" Click="Help_Click" ToolTip="F1. Getting started, and what every setting does."/>
                     </WrapPanel>
                     <CheckBox x:Name="AutoRegen" Content="Regenerate when a setting changes" IsChecked="True" Margin="0,2,0,0"/>
 
@@ -106,6 +108,26 @@
                     <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.25"/>
                 </Border.Effect>
                 <Image x:Name="MainImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Border>
+            <!-- Shown until a photo is opened -->
+            <Border x:Name="GettingStarted" Background="White" BorderBrush="#DDD" BorderThickness="1" Padding="28,22"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
+                <StackPanel>
+                    <TextBlock Text="Getting started" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <TextBlock TextWrapping="Wrap" LineHeight="22">
+                        1. Open a portrait photo (Ctrl+O), or drop one on this window.<LineBreak/>
+                        2. Choose Mono (one pen) or CMYK (four pens) under Colour.<LineBreak/>
+                        3. Set Paper &amp; pen to your real paper and pen.<LineBreak/>
+                        4. Adjust the look; start with Legibility, Density and Turn noise.<LineBreak/>
+                        5. Try a few seed messages, then Export SVG + log (Ctrl+S).
+                    </TextBlock>
+                    <TextBlock TextWrapping="Wrap" Foreground="#666" Margin="0,12,0,14"
+                               Text="Hover over any setting to see what raising or lowering it does. Click its name, or press F1, for the full help."/>
+                    <WrapPanel>
+                        <Button Content="Open photo…" Click="Open_Click" FontWeight="SemiBold"/>
+                        <Button Content="Help" Click="Help_Click"/>
+                    </WrapPanel>
+                </StackPanel>
             </Border>
             <!-- Thumbnail test: does it still read as that person at postage-stamp size? -->
             <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,16" Background="White"

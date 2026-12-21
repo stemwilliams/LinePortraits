@@ -13,7 +13,7 @@ The line is a momentum-driven random walk. It scribbles densely where the image 
    dotnet run --project src/LinePortraits.App
    ```
 
-3. Open a photo (Ctrl+O, or drop a file on the window). Adjust the sliders; with auto-regenerate on, the drawing updates half a second after each change.
+3. Open a photo (Ctrl+O, or drop a file on the window). Adjust the sliders; with auto-regenerate on, the drawing updates half a second after each change. Hover over a setting to see what lowering or raising it does; click its name, or press **F1**, for the full help, including a getting-started guide.
 4. Press **Replay** to watch the line build up, then **Export SVG + log** (Ctrl+S).
 
 Requires the .NET 9 SDK on Windows.
@@ -24,7 +24,7 @@ Requires the .NET 9 SDK on Windows.
 |---|---|
 | `LinePortraits.Core` | The engine, with no dependencies: walker, CMYK separation, ink-multiply preview renderer, SVG export, seeding |
 | `LinePortraits.Vision` | OpenCvSharp: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), importance map, catchlights, overlays |
-| `LinePortraits.App` | WPF window: sliders, replay, Drawing / Photo / Importance views, thumbnail test, export |
+| `LinePortraits.App` | WPF window: sliders, replay, Drawing / Photo / Importance views, thumbnail test, export, help. Every slider's range and help text lives in `Parameters.cs`, which also builds the Help window. |
 | `LinePortraits.Cli` | Batch and reproducible renders without the window |
 
 ## How the walker works
@@ -37,12 +37,18 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
   - towards nearby un-inked darkness (*Attraction*)
   - along image edges in important areas (*Edge following*)
   - towards the next area to visit once the current one is used up
-- **Containment:** inside a dark area that still needs ink, the line turns back at the edge instead of looping out over the lighter surroundings (*Containment*). This stops small dark features such as pupils from spreading.
+- **Travel:** a trip to the next area avoids pale paper, meaning places where this pen has no darkness to draw.
+  - When choosing where to go, a target whose straight route crosses pale paper scores lower, as does an area the line has already been sent back to several times.
+  - On the way there, the line bends towards this pen's darkness.
+  - Without this, a thin pale strip between two dark areas (an eyelid between brow and eye) gets crossed on every trip between them.
+- **Containment** (*Containment*):
+  - Inside a dark area that still needs ink, the line turns back at the edge instead of looping out over the lighter surroundings. This stops small dark features such as pupils from spreading.
+  - While working an area, even one already inked, the line also turns back before stepping onto skin with less than 60% of the darkness where it is. This keeps thin lighter strips, such as an eyelid between brow and eye, from collecting the loops on both sides.
 - **Curl limits:** no circle tighter than a minimum radius, and after about one full loop the curl reverses into an S-bend, so the line doesn't lap the same circle.
 - **Coverage:** each pass erases darkness from a coverage buffer, so the line moves on instead of digging in.
   - The amount erased per pass comes from the physical pen width and paper size. At *Density* = 1, the plotted tone matches the photo.
   - Overlapping passes saturate like real ink, so deep darks take proportionally more passes.
-  - Important areas erase more slowly, so they get revisited.
+  - Important dark features (pupils, nostrils, the lip line) erase more slowly, so they get revisited. Pale skin in the face doesn't, so eyelids aren't over-inked.
 - **Face budget:** the choice of where to go next is weighted so that roughly *Face budget* of the line falls inside the face. Each pen's budget is capped by its own share of darkness in the face, so a pen whose face darkness is just the pupils doesn't keep shuttling to them.
 - **Catchlights:** small bright highlights in each eye are found relative to their surroundings. The line steers around them, keeping a white spot at least *Catchlight size* across.
 - **Stopping:** when the remaining darkness falls below *Stop at remaining*, or *Max path length* is spent.
@@ -77,7 +83,8 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 
 ## Known limitations
 
-- The skin around the eyes still comes out darker than the photo. On the test photo, the band just above each pupil was 78–81% ink against 51–68% in the photo. That's because the eyes are only a few loop-widths across. The pupils themselves now match the photo's tone and no longer fill solid.
+- The pupils come out lighter than the photo: about 78–80% ink in CMYK and 74–77% in mono, against 90% on the test photo. The eyelids now match it (CMYK, ten seeds: 52% and 70.5% against 51% and 70%; mono: 45% and 68%). Single seeds still vary by several points.
+- The face comes out lighter than the photo: about 52% ink in CMYK and 48.5% in mono, against 56% on the test photo. Raise *Density* to compensate.
 - Small rings are sometimes traced over and over, mostly in dense areas such as hair. The lap limit reduces them but doesn't remove them.
 - The face budget biases where the line goes next but doesn't enforce the share. Each pen's budget is also capped by how much of its darkness is in the face.
 - Hair is not separated from the background, so it gets the background importance.

@@ -48,7 +48,7 @@ public sealed class WalkerSettings
     // ---- Importance map (face) -------------------------------------------------
     /// <summary>The legibility dial: 0 = pure scribble, 1 = crisp likeness.</summary>
     public double ImportanceStrength { get; set; } = 0.6;
-    /// <summary>Target share of path length spent inside the face (importance â‰¥ 0.3).</summary>
+    /// <summary>Target share of path length spent inside the face (importance ≥ 0.3).</summary>
     public double FaceBudget { get; set; } = 0.6;
     /// <summary>Tendency to follow image edges (eyelids, lips) in important areas.</summary>
     public double EdgeFollow { get; set; } = 0.45;
