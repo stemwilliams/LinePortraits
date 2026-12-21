@@ -672,7 +672,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Search the tone settings so the drawing's tone matches the photo, then apply them. Renders the
-    /// candidates in parallel, so it takes about a minute rather than one render per candidate.
+    /// candidates in parallel, so it takes a few minutes rather than one render per candidate.
     /// </summary>
     async void Estimate_Click(object sender, RoutedEventArgs e)
     {

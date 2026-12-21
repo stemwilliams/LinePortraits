@@ -60,6 +60,9 @@ public sealed class Walker
     /// <summary>Hair mask and strand directions; both null when hair isn't known or Hair flow is 0.</summary>
     readonly Raster? _hair;
     readonly FlowField? _flow;
+    /// <summary>Form directions outside the hair; null when Form flow is 0.</summary>
+    readonly FlowField? _form;
+    double _lastNoise;
 
     /// <summary>How many times each target cell has been chosen: repeat trips to the same scraps cost more.</summary>
     readonly int[] _cellVisits;
@@ -99,9 +102,10 @@ public sealed class Walker
     }
 
     public Walker(Raster inkAmount, ImportanceMap importance, Raster gx, Raster gy, WalkerSettings settings, int seed,
-        FlowField? flow = null)
+        FlowField? flow = null, FlowField? form = null)
     {
         _s = settings;
+        if (settings.FormFlow > 0) _form = form;
         if (flow is not null && importance.Hair is not null && settings.HairFlow > 0)
         {
             _hair = importance.Hair;
@@ -255,9 +259,34 @@ public sealed class Walker
             double noiseSd = s.TurnNoise * (travelling ? 0.08 : 0.15 + 0.85 * sd) * Lerp(1, 0.5, w) * Lerp(1, 0.1, hf);
             // Light areas: let the spin die away so the line sweeps instead of curling. Hair: calmer still.
             double damp = (travelling ? 0.5 : Lerp(1 - Math.Clamp(s.LightDamping, 0, 0.95), 1, sd)) * Lerp(1, 0.4, hf);
-            angVel = momentum * damp * angVel + _rng.Gaussian() * noiseSd;
+            _lastNoise = _rng.Gaussian() * noiseSd;
+            angVel = momentum * damp * angVel + _lastNoise;
             // Hair: little curl left, so the strand steering below sets the line's course.
             angVel *= Lerp(1, 0.1, hf);
+
+            // ---- Form: outside the hair, stretch the loops along the form. Running along it, the curl
+            // dies away (long strokes); running across it, the curl grows, so the line turns back quickly
+            // (a hairpin) and the next stroke lies beside the last. The result is elongated, overlapping
+            // strokes that wrap round the face instead of round rings.
+            double ff = 0, formDir = 0, formClarity = 0;
+            if (_form is not null && !travelling)
+            {
+                // Not in small dark features (pupils, nostrils, mouth corners): there the line must stay
+                // contained, and long strokes would carry their darkness out into a blob.
+                ff = Math.Clamp(s.FormFlow, 0, 1) * (1 - hf) * (1 - Math.Clamp(w * d * 3, 0, 1));
+                if (ff > 0.01)
+                {
+                    formDir = _form.Angle.At(px, py);
+                    if (Math.Abs(AngleDiff(formDir, heading)) > Math.PI / 2) formDir += Math.PI;
+                    // The broad field always has a direction; where it is vague, follow it less.
+                    formClarity = 0.4 + 0.6 * Math.Min(1, _form.Coherence.Sample(px, py) * 3);
+                    double along = Math.Abs(Math.Cos(AngleDiff(formDir, heading)));
+                    double k = ff * formClarity;
+                    // Take back most of this step's random turn: on the form the line is calm.
+                    angVel -= _lastNoise * Lerp(0, 0.9, ff);
+                    angVel *= Lerp(1, Lerp(1.2, 0.2, along * along), ff);
+                }
+            }
 
             // Step: short in darkness and important areas, long in light areas.
             double stepLen = s.BaseStep * Lerp(s.LightStepMultiplier, 0.6, Math.Sqrt(Math.Min(1, d * 1.5))) * Lerp(1, 0.35, w);
@@ -282,7 +311,7 @@ public sealed class Walker
             if (dsum > 1e-4)
             {
                 // In hair, darkness across the strands pulls less, so the line keeps to the strand.
-                double amt = Math.Min(0.5, s.Attraction * (1 + 1.5 * w) * (dsum / 7) * 2) * Lerp(1, 0.15, hf);
+                double amt = Math.Min(0.5, s.Attraction * (1 + 1.5 * w) * (dsum / 7) * 2) * Lerp(1, 0.15, hf) * Lerp(1, 0.5, ff);
                 heading = TurnToward(heading, Math.Atan2(gys, gxs), amt);
             }
 
@@ -305,6 +334,10 @@ public sealed class Walker
                 else if (Math.Abs(AngleDiff(strand, heading)) > Math.PI / 2) strand += Math.PI;
                 heading = TurnToward(heading, strand, Math.Min(0.9, 1.4 * hf * clarity) * (travelling ? 0.5 : 1));
             }
+
+            // ---- Form: a gentle pull onto the form direction once roughly along it.
+            if (ff > 0.01 && Math.Abs(AngleDiff(formDir, heading)) < Math.PI / 4)
+                heading = TurnToward(heading, formDir, 0.15 * ff * formClarity);
 
             // ---- Travel through darkness: on the way to a target, bend towards this pen's darkness
             // (inked already or not) and away from pale paper, where a crossing adds ink the photo

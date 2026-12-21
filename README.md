@@ -14,7 +14,7 @@ The line is a momentum-driven random walk. It scribbles densely where the image 
    ```
 
 3. Open a photo (Ctrl+O, or drop a file on the window). Adjust the sliders; with auto-regenerate on, the drawing updates half a second after each change. Hover over a setting to see what lowering or raising it does; click its name, or press **F1**, for the full help, including a getting-started guide.
-4. Press **Estimate tone settings** to have the app find tone settings that match the photo (about a minute; **Undo estimate** goes back).
+4. Press **Estimate tone settings** to have the app find tone settings that match the photo (a few minutes; **Undo estimate** goes back).
 5. Press **Simulate plot** to watch the AxiDraw draw it and see how long it will take, then **Export SVG + log** (Ctrl+S).
 
 Requires the .NET 9 SDK on Windows.
@@ -52,6 +52,7 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
   - Important dark features (pupils, nostrils, the lip line) erase more slowly, so they get revisited. Pale skin in the face doesn't, so eyelids aren't over-inked.
 - **Face budget:** the choice of where to go next is weighted so that roughly *Face budget* of the line falls inside the face. Each pen's budget is capped by its own share of darkness in the face, so a pen whose face darkness is just the pupils doesn't keep shuttling to them.
 - **Hair** (*Hair flow*, needs the face-parsing model): in hair, the curl and the pull towards nearby darkness fade out, and the line runs along the strands instead. Strand directions come from the full-resolution photo (a smoothed structure tensor of its fine gradients), where single hairs are still visible. Trips across hair follow the strands only where they head towards the target, so the line doesn't circle it.
+- **Form** (*Form flow*): outside the hair, the line follows the form of the face and body: the direction of constant brightness, from the photo's structure tensor smoothed at two broad scales, so it runs along the cheek, round the nose and down the neck. Along that direction the random turning is mostly taken back and the curl dies away, so the line runs in long strokes; across it, the curl is kept, so the line turns back and the next stroke lies beside the last. Small dark features (pupils, nostrils, mouth corners) keep their tight loops, or their darkness would be carried out into blobs.
 - **Catchlights:** small bright highlights in each eye are found relative to their surroundings. The line steers around them, keeping a white spot at least *Catchlight size* across.
 - **Stopping:** when the remaining darkness falls below *Stop at remaining*, or *Max path length* is spent.
 
@@ -60,7 +61,7 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
 **Estimate tone settings** (and `--estimate` on the command line) searches the tone settings for the open photo:
 
 - **Score:** the drawing is rendered with the real pen width, and in each region its mean darkness is compared with the photo's. The regions are pupils, eyelids, brows, mouth and face skin, then hair, neck/clothes, background and the whole picture, weighted in that order of importance. With no face found, a 3×3 grid is used. The tone error is the weighted root-mean-square miss in percentage points.
-- **Search:** *Density* (extended further if the best value is at the end of the range), then *Darkness gamma* × *Light cutoff*, then *Density* again, then *Face budget*. About 18 drawings in all, rendered in parallel, so it takes 25 s (mono) to about a minute (CMYK) on 16 cores.
+- **Search:** *Density* (extended further if the best value is at the end of the range), then *Darkness gamma* × *Light cutoff*, then *Density* again, then *Face budget*. About 18 drawings in all, rendered in parallel, so at the default fine-line settings it takes about 1–2 minutes (mono) to 4–5 minutes (CMYK) on 16 cores.
 - **Only tone settings are changed.** Style settings (Turn noise, Momentum, Hair flow…) have no right answer to measure.
 - **It uses one seed**, so differences of a point or so between candidates are noise.
 
@@ -74,6 +75,29 @@ On the test photos (CMYK, seed "hello"):
 
 What is left is mostly a trade-off between regions that these settings can't separate: on the second photo, more ink for the pale skin also overdarkens the hair and shirt. *Density* is capped at 2: without the cap it climbed to 3 on that photo, filling the hair and shirt in solid black (the score can't see lost texture) and lengthening the plot, and it still scored worse (5.5) than the capped search.
 
+## Closer to Spongenuity: fine line and form flow
+
+Spongenuity's CMYK portraits are built from many fine, overlapping strokes that follow the form of the face. Two things get close to that, and both are the defaults:
+
+- **Form flow** turns the round loops into long strokes that wrap round the face.
+- **A fine pen and more line:** a 0.2 mm pen (Sakura Pigma Micron 005, which comes in cyan, magenta, yellow and black), working size 1000, coverage radius 2.2 and max path length 1200. At this width the four colours mix optically into natural skin tones instead of reading as separate red and yellow loops.
+
+On the Mum test photo, CMYK, A4 with a 1.5 cm border:
+
+| Settings | Line | Plot time at 25% speed |
+|---|---|---|
+| Earlier default: 0.35 mm pen, working size 700, coverage radius 2, max path 700 | 231 m | 1 h 21 min |
+| **Default:** 0.2 mm pen, working size 1000, coverage radius 2.2, max path 1200 | 342 m | 2 h 02 min |
+| Default after *Estimate tone settings* (Density 1.76) | 496 m | 2 h 57 min |
+| Finest: 0.1 mm pen, working size 1200, coverage radius 2.5, max path 1500 | 545 m | 3 h 18 min |
+
+The trade-offs:
+
+- **Time.** Plots take two to three times as long; a higher *Pen-down speed* shortens them, if your pens keep up. Each drawing takes about twice as long to generate, and *Estimate tone settings* about 4–5 minutes in CMYK.
+- **Tone.** With the fine pen, drawings at Density 1 come out lighter than the photo (Mum's face 45% ink against 56%). *Estimate tone settings* fixes this, usually by raising Density.
+- **A thick pen hides the strokes.** With a 0.35 mm pen or wider, Form flow changes little; lower the working size and max path length too, or the drawing takes far longer than it needs to.
+
+Settings files and plot logs saved earlier keep their own pen and sizes, and load with Form flow at 0, so they still reproduce their drawings.
 ## Removing the background
 
 With the optional matting model installed (see `models/README.md`), the **Background** setting (under Tone) fades the photo's background towards white paper before drawing: 1 draws it as photographed, 0 removes it, and values in between leave a lighter trace. It follows the matte's soft edge, so wispy hair fades out rather than being cut. The Photo view shows the photo as it will be drawn, the tone error and *Estimate tone settings* compare the drawing against that, and the proof booklet gives it a page.
@@ -104,7 +128,7 @@ The timing uses a motion model like a plotter's planner: the pen slows for each 
 - **PDF, for printing:** A4 landscape, a cover page with the photo, the base drawing and every setting, then a page per setting with its help text. About 15 MB.
 - **HTML, for the screen:** `name.html` with a `name_files` folder beside it (keep them together). A sidebar jumps between settings; click a drawing to open it full size; each drawing's **settings** file opens with **Load settings…**. About 50 MB.
 
-Up to 15 settings are varied: the Walk, Face and Colour settings, *Coverage radius* and, with the matting model, *Background*. Tone settings are left to *Estimate tone settings*, colour settings appear only in CMYK, *Hair flow* only with the face-parsing model, *Catchlight size* only when catchlights were found. On 16 cores a full CMYK booklet (57 drawings) takes about 80 s.
+Up to 16 settings are varied: the Walk, Face and Colour settings, *Coverage radius* and, with the matting model, *Background*. Tone settings are left to *Estimate tone settings*, colour settings appear only in CMYK, *Hair flow* only with the face-parsing model, *Catchlight size* only when catchlights were found. On 16 cores a full CMYK booklet (about 60 drawings) took about 80 s at the earlier 0.35 mm defaults; expect several minutes at the fine-line defaults.
 
 ## Reproducibility
 

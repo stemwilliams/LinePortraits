@@ -50,6 +50,10 @@ public static class FaceImportance
         int W = img.Width, H = img.Height;
 
         var found = FindFace(img.Bgr, grey, finderModel);
+        // Auto: if the best finder misses, try the others in rank order.
+        if (found is null && !FaceModels.All.Any(m => m.Kind == ModelKind.FaceFinder && string.Equals(m.Id, finder, StringComparison.OrdinalIgnoreCase)))
+            foreach (var other in FaceModels.Ranked(ModelKind.FaceFinder).Where(m => m.Installed && m != finderModel))
+                if (FindFace(img.Bgr, grey, other) is { } r) { found = r; finderModel = other; break; }
         if (found is not { } face)
             return Fallback(img, $"No face found by {finderModel.Name}; using edge density.");
 
@@ -97,9 +101,16 @@ public static class FaceImportance
         int W = bgr.Cols, H = bgr.Rows;
         if (finder.Id == "yunet")
         {
-            using var det = FaceDetectorYN.Create(finder.Path, "", new Size(W, H), 0.8f, 0.3f, 50);
+            // YuNet misses faces much larger than it was trained on (a 700 px face in a 1200 px photo),
+            // so above 800 px look on a 640 px copy and scale the box back. (Up to 800 px it looks at
+            // the image itself, as it always did, so earlier drawings reproduce.)
+            double sc = Math.Max(W, H) > 800 ? 640.0 / Math.Max(W, H) : 1;
+            using var small = new Mat();
+            if (sc < 1) Cv2.Resize(bgr, small, new Size((int)Math.Round(W * sc), (int)Math.Round(H * sc)), 0, 0, InterpolationFlags.Area);
+            else bgr.CopyTo(small);
+            using var det = FaceDetectorYN.Create(finder.Path, "", new Size(small.Cols, small.Rows), 0.8f, 0.3f, 50);
             using var faces = new Mat();
-            det.Detect(bgr, faces);
+            det.Detect(small, faces);
             if (faces.Rows == 0) return null;
             int best = 0; float area = 0;
             for (int i = 0; i < faces.Rows; i++)
@@ -107,7 +118,8 @@ public static class FaceImportance
                 float a = faces.At<float>(i, 2) * faces.At<float>(i, 3);
                 if (a > area) { area = a; best = i; }
             }
-            var box = new Rect2f(faces.At<float>(best, 0), faces.At<float>(best, 1), faces.At<float>(best, 2), faces.At<float>(best, 3));
+            float inv = (float)(1 / sc);
+            var box = new Rect2f(faces.At<float>(best, 0) * inv, faces.At<float>(best, 1) * inv, faces.At<float>(best, 2) * inv, faces.At<float>(best, 3) * inv);
             return ToHaarBox(box);
         }
         using var cascade = new CascadeClassifier(finder.Path);

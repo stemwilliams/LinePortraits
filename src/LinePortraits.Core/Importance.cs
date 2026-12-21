@@ -75,6 +75,31 @@ public sealed class FlowField
         return FromTensor(jxx.Blur(sigma), jxy.Blur(sigma), jyy.Blur(sigma));
     }
 
+    /// <summary>
+    /// The form of the face and body: the direction of constant brightness (along cheeks, round the nose,
+    /// down the neck), from the gradients' structure tensor smoothed at two broad scales. The broad scale
+    /// fills in flat areas, so every pixel has a direction; coherence says how clear it is.
+    /// </summary>
+    public static FlowField Form(Raster gx, Raster gy)
+    {
+        int w = gx.Width, h = gx.Height, n = w * h;
+        double L = Math.Max(w, h);
+        var jxx = new Raster(w, h); var jxy = new Raster(w, h); var jyy = new Raster(w, h);
+        for (int i = 0; i < n; i++)
+        {
+            float x = gx.Data[i], y = gy.Data[i];
+            jxx.Data[i] = x * x; jxy.Data[i] = x * y; jyy.Data[i] = y * y;
+        }
+        Raster Sum(Raster m)
+        {
+            var a = m.Blur(L * 0.02); var b = m.Blur(L * 0.07);
+            var o = new Raster(w, h);
+            for (int i = 0; i < n; i++) o.Data[i] = a.Data[i] + 0.5f * b.Data[i];
+            return o;
+        }
+        return FromTensor(Sum(jxx), Sum(jxy), Sum(jyy));
+    }
+
     /// <summary>From an already smoothed structure tensor (gx², gx·gy, gy²), e.g. computed at a higher resolution.</summary>
     public static FlowField FromTensor(Raster jxx, Raster jxy, Raster jyy)
     {

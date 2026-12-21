@@ -60,6 +60,7 @@ public static class PortraitGenerator
         var flow = importance.Hair is not null && settings.HairFlow > 0
             ? importance.Flow ?? FlowField.FromGradients(gx, gy, Math.Max(image.Width, image.Height) * 0.012)
             : null;
+        var form = settings.FormFlow > 0 ? FlowField.Form(gx, gy) : null;
 
         var layers = new List<InkLayer>();
         for (int i = 0; i < separations.Count; i++)
@@ -67,7 +68,7 @@ public static class PortraitGenerator
             var (ink, amount) = separations[i];
             int layerSeed = Seed.Derive(seed, i);
             var layerSettings = settings.Mode == ColourMode.Cmyk ? Vary(settings, layerSeed) : settings;
-            var walker = new Walker(amount, importance, gx, gy, layerSettings, layerSeed, flow);
+            var walker = new Walker(amount, importance, gx, gy, layerSettings, layerSeed, flow, form);
             int li = i;
             var p = progress is null ? null : new SyncProgress(f => progress.Report((li, separations.Count, f)));
             layers.Add(walker.Run(ink, layerSeed, p, ct));

@@ -68,6 +68,10 @@ public static class Parameters
             "How firmly the line turns back at the edge of a dark area instead of looping out over the lighter skin around it.",
             "Loops swing out of dark features: pupils and nostrils spread into blobs, and thin lighter strips such as eyelids fill in.",
             "Dark shapes stay tight and light strips stay light, with hairpin turns at the edges; can look angular."),
+        new("Walk", nameof(WalkerSettings.FormFlow), "Form flow", 0, 1,
+            "Outside the hair, how strongly the line follows the form of the face and body (along the cheek, round the nose, down the neck) in long, overlapping strokes, instead of round loops. Small dark features (pupils, nostrils) keep their tight loops. Shows most with a fine pen (0.1–0.2 mm) and a larger working size.",
+            "Round loops everywhere: a scribbled texture that ignores the form.",
+            "Long strokes that wrap round the face, like a hatched drawing; the shape of cheeks and smile lines shows more."),
 
         // ---- Tone
         new("Tone", nameof(WalkerSettings.BackgroundKeep), "Background", 0, 1,

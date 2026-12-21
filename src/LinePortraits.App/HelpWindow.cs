@@ -67,7 +67,7 @@ public sealed class HelpWindow : Window
             "Choose Mono or CMYK under Colour.",
             "Check the face was found: the note under Importance map says so, and the Importance overlay view shows it (bright = important, cyan dots = protected catchlights).",
             "Under Paper & pen, pick your paper size, a border in cm and your pen from the lists, so the tone of the plot matches the preview; under Plotter, pick your AxiDraw.",
-            "Press Estimate tone settings to let the app find Density, Darkness gamma, Light cutoff and Face budget values that match the photo's tone (about a minute). Undo estimate goes back.",
+            "Press Estimate tone settings to let the app find Density, Darkness gamma, Light cutoff and Face budget values that match the photo's tone (a few minutes). Undo estimate goes back.",
             "Adjust the look: start with Legibility and Turn noise. Hover over any setting for what it does, or click its name for its entry here. To see every style setting's effect side by side on your photo, make a Proof booklet… (under Output).",
             "Try a few seed messages: each gives a different drawing of the same photo with the same settings.",
             "Press Simulate plot to watch the AxiDraw draw it and see how long the plot will take, and check the thumbnail test (bottom right): the likeness should still read when small.",

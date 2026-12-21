@@ -39,9 +39,9 @@ public sealed class WalkerSettings
     /// </summary>
     public double Density { get; set; } = 1.0;
     /// <summary>Radius (px) over which the pen erases darkness from the coverage buffer. Larger = more spread-out line.</summary>
-    public double PenRadius { get; set; } = 2.0;
+    public double PenRadius { get; set; } = 2.2;
     /// <summary>Maximum path length per layer, in multiples of the image's long side.</summary>
-    public double PathLength { get; set; } = 700;
+    public double PathLength { get; set; } = 1200;
     /// <summary>Stop a layer when the remaining un-inked darkness falls below this fraction of the start.</summary>
     public double CompletionThreshold { get; set; } = 0.06;
     /// <summary>
@@ -64,6 +64,13 @@ public sealed class WalkerSettings
     /// instead of scribbling. 0 = hair drawn like everything else.
     /// </summary>
     public double HairFlow { get; set; } = 0.8;
+    /// <summary>
+    /// 0..1: outside the hair, how strongly the line follows the form (the direction of constant
+    /// brightness: along the cheek, round the nose, down the neck) in long, overlapping strokes,
+    /// instead of round loops. 0 = round scribble everywhere. Settings files and logs saved before this
+    /// setting existed load with 0, so they still reproduce their drawings.
+    /// </summary>
+    public double FormFlow { get; set; } = 1;
 
     /// <summary>Face finder model id ("yunet", "haar") or "auto" for the best installed.</summary>
     public string FaceFinder { get; set; } = "auto";
@@ -79,15 +86,15 @@ public sealed class WalkerSettings
 
     // ---- Resolution & output ----------------------------------------------------
     /// <summary>Long side of the working image in px.</summary>
-    public int WorkingSize { get; set; } = 700;
+    public int WorkingSize { get; set; } = 1000;
     /// <summary>Physical pen line width in mm (used by the preview and SVG).</summary>
-    public double PenWidthMm { get; set; } = 0.35;
+    public double PenWidthMm { get; set; } = 0.2;
     public double PaperWidthMm { get; set; } = 210;
     public double PaperHeightMm { get; set; } = 297;
     /// <summary>Border between paper edge and drawing, in mm (shown in cm).</summary>
     public double MarginMm { get; set; } = 15;
     /// <summary>Name of the pen picked from <see cref="PenSpec.All"/>, for the log; "" = custom width.</summary>
-    public string PenName { get; set; } = "";
+    public string PenName { get; set; } = "Sakura Pigma Micron 005";
 
     // ---- Plotter (plot time and simulation only) ------------------------------------
     /// <summary>AxiDraw model, by name from <see cref="PlotterSpec.All"/>.</summary>
@@ -106,6 +113,14 @@ public sealed class WalkerSettings
     };
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
-    public static WalkerSettings FromJson(string json) => JsonSerializer.Deserialize<WalkerSettings>(json, Json) ?? new();
+    public static WalkerSettings FromJson(string json)
+    {
+        var s = JsonSerializer.Deserialize<WalkerSettings>(json, Json) ?? new();
+        // Saved before Form flow existed: those drawings were made without it.
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(FormFlow), out _))
+            s.FormFlow = 0;
+        return s;
+    }
     public static JsonSerializerOptions JsonOptions => Json;
 }
