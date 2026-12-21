@@ -23,7 +23,7 @@ Requires the .NET 9 SDK on Windows.
 | Project | What it does |
 |---|---|
 | `LinePortraits.Core` | The engine, with no dependencies: walker, CMYK separation, ink-multiply preview renderer, SVG export, seeding |
-| `LinePortraits.Vision` | OpenCvSharp: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), importance map, catchlights, overlays |
+| `LinePortraits.Vision` | OpenCvSharp and ONNX Runtime: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), face parsing (skin, features, hair, clothes), importance map, catchlights, overlays |
 | `LinePortraits.App` | WPF window: sliders, replay, Drawing / Photo / Importance views, thumbnail test, export, help. Every slider's range and help text lives in `Parameters.cs`, which also builds the Help window. |
 | `LinePortraits.Cli` | Batch and reproducible renders without the window |
 
@@ -87,6 +87,7 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 - The face comes out lighter than the photo: about 52% ink in CMYK and 48.5% in mono, against 56% on the test photo. Raise *Density* to compensate.
 - Small rings are sometimes traced over and over, mostly in dense areas such as hair. The lap limit reduces them but doesn't remove them.
 - The face budget biases where the line goes next but doesn't enforce the share. Each pen's budget is also capped by how much of its darkness is in the face.
-- Hair is not separated from the background, so it gets the background importance.
+- Hair is only separated from the background when the face-parsing model is installed. Even then it is drawn with the same strokes as everything else, just a little more carefully than the background.
+- In CMYK, strongly coloured darks come out close to black, because the black pen takes over most of the dark tone. On the test photo, dark plum hair is drawn as near-black.
 - The Haar face detector handles front-facing portraits only. Profiles fall back to the edge-density map.
 - The preview shows ink as multiplied colour. Real fineliner inks differ, so test them against the screen.

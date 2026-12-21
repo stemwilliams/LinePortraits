@@ -60,6 +60,11 @@ switch (importanceArg.ToLowerInvariant())
         var fa = FaceImportance.Analyse(img);
         Console.WriteLine(fa.Message);
         importance = fa.Map;
+        if (fa.Parts is { } parts)
+        {
+            using var ov = FaceParser.Overlay(img.Bgr, parts);
+            OpenCvSharp.Cv2.ImWrite(outBase + "_parts.png", ov);
+        }
         break;
     default: importance = FaceImportance.FromPng(importanceArg, img.Width, img.Height); break;
 }

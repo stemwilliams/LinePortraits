@@ -10,6 +10,8 @@ public sealed class FaceAnalysis
     public required ImportanceMap Map { get; init; }
     public Point2f[] Landmarks { get; init; } = [];
     public Rect? FaceRect { get; init; }
+    /// <summary>Per-pixel face parts (<see cref="FacePart"/>), if a face-parsing model is installed.</summary>
+    public Mat? Parts { get; init; }
     public string Message { get; init; } = "";
 }
 
@@ -38,7 +40,7 @@ public static class FaceImportance
     public static FaceAnalysis Analyse(LoadedImage img)
     {
         if (!ModelsAvailable)
-            return Fallback(img, $"Face models not found in {ModelsFolder} â€“ using edge density.");
+            return Fallback(img, $"Face models not found in {ModelsFolder}; using edge density.");
 
         using var grey = img.Bgr.CvtColor(ColorConversionCodes.BGR2GRAY);
         int W = img.Width, H = img.Height;
@@ -48,7 +50,7 @@ public static class FaceImportance
         Cv2.EqualizeHist(grey, eq);
         var faces = cascade.DetectMultiScale(eq, 1.1, 5, HaarDetectionTypes.ScaleImage, new Size(W / 10, W / 10));
         if (faces.Length == 0)
-            return Fallback(img, "No face found â€“ using edge density.");
+            return Fallback(img, "No face found; using edge density.");
         var face = faces.OrderByDescending(r => r.Width * r.Height).First();
 
         Point2f[] p;
@@ -61,12 +63,22 @@ public static class FaceImportance
             }
             using var facesMat = InputArray.Create(new[] { face });
             if (!_facemark.Fit(img.Bgr, facesMat, out Point2f[][] all) || all.Length == 0 || all[0].Length < 68)
-                return Fallback(img, "Landmark fit failed â€“ using edge density.");
+                return Fallback(img, "Landmark fit failed; using edge density.");
             p = all[0];
         }
 
-        var map = Build(img, grey, p);
-        return new FaceAnalysis { Map = map, Landmarks = p, FaceRect = face, Message = "Face found: 68 landmarks." };
+        Mat? parts = null;
+        string parsed = "";
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            parts = FaceParser.Parse(img.Bgr, face);
+            if (parts is not null) parsed = $" Face parts parsed in {sw.ElapsedMilliseconds} ms.";
+        }
+        catch (Exception ex) { parsed = $" Face parsing failed ({ex.Message}); using landmarks only."; }
+
+        var map = Build(img, grey, p, parts);
+        return new FaceAnalysis { Map = map, Landmarks = p, FaceRect = face, Parts = parts, Message = "Face found: 68 landmarks." + parsed };
     }
 
     static FaceAnalysis Fallback(LoadedImage img, string message) => new()
@@ -75,7 +87,7 @@ public static class FaceImportance
         Message = message,
     };
 
-    static ImportanceMap Build(LoadedImage img, Mat grey, Point2f[] p)
+    static ImportanceMap Build(LoadedImage img, Mat grey, Point2f[] p, Mat? parts)
     {
         int W = img.Width, H = img.Height;
         Point[] Pts(int a, int b) => p[a..(b + 1)].Select(q => new Point((int)q.X, (int)q.Y)).ToArray();
@@ -108,7 +120,31 @@ public static class FaceImportance
             Cv2.Max(importance, scaled, importance);
         }
 
-        Layer(m => Cv2.FillPoly(m, new[] { oval }, white), 0.40, eyeWidth * 0.8);
+        // Parsed parts, if a face-parsing model is installed: the exact skin area replaces the
+        // landmark oval (which guesses the forehead), and hair, ears, neck and clothes get weights of
+        // their own instead of all counting as background. Weights stay below the walker's face
+        // threshold (0.3) outside the face itself, so the face budget counts the face only.
+        void Part(double weight, double sigma, params FacePart[] which)
+        {
+            using var mask = FaceParser.Mask(parts!, which);
+            Layer(m => mask.CopyTo(m), weight, sigma);
+        }
+        if (parts is not null)
+        {
+            Part(0.40, eyeWidth * 0.15, FacePart.Skin, FacePart.Nose, FacePart.BrowL, FacePart.BrowR,
+                 FacePart.EyeL, FacePart.EyeR, FacePart.Glasses, FacePart.Mouth, FacePart.LipUpper, FacePart.LipLower);
+            Part(0.22, eyeWidth * 0.3, FacePart.Hair, FacePart.Hat);
+            Part(0.20, eyeWidth * 0.2, FacePart.EarL, FacePart.EarR, FacePart.Earring);
+            Part(0.12, eyeWidth * 0.3, FacePart.Neck, FacePart.Necklace);
+            Part(0.08, eyeWidth * 0.3, FacePart.Cloth);
+            Part(0.70, eyeWidth * 0.2, FacePart.BrowL, FacePart.BrowR);
+            Part(0.60, eyeWidth * 0.2, FacePart.Nose);
+            Part(0.80, eyeWidth * 0.2, FacePart.Mouth, FacePart.LipUpper, FacePart.LipLower);
+            Part(1.00, eyeWidth * 0.2, FacePart.EyeL, FacePart.EyeR);
+        }
+        else
+            Layer(m => Cv2.FillPoly(m, new[] { oval }, white), 0.40, eyeWidth * 0.8);
+
         Layer(m => Cv2.Polylines(m, new[] { browL, browR }, false, white, thick), 0.70, eyeWidth * 0.25);
         Layer(m => Cv2.Polylines(m, new[] { nose }, false, white, thick), 0.70, eyeWidth * 0.25);
         Layer(m => Cv2.FillPoly(m, new[] { mouthOut }, white), 0.80, eyeWidth * 0.25);
@@ -130,12 +166,12 @@ public static class FaceImportance
         return new ImportanceMap(
             new Raster(W, H, MatBytes.GetFloats(importance)),
             new Raster(W, H, MatBytes.GetFloats(protectF)),
-            "face-landmarks");
+            parts is null ? "face-landmarks" : "face-parts");
     }
 
     /// <summary>
     /// Find the catchlight in each eye: a small spot that is bright relative to its surroundings.
-    /// A white top-hat (image âˆ’ opening) keeps features smaller than the kernel, so the large bright
+    /// A white top-hat (image minus its opening) keeps features smaller than the kernel, so the large bright
     /// sclera drops out while the specular highlight on the iris remains. Per eye, the strongest compact
     /// blob is kept if it stands out clearly; eyes without a highlight get nothing (nothing is invented).
     /// </summary>

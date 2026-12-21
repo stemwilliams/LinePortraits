@@ -491,3 +491,4 @@ models/*.xml
 # The template's *.app rule (macOS bundles) would otherwise hide the WPF project folder
 !src/LinePortraits.App/
 
+models/*.onnx
