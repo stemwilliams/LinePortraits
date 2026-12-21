@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -46,6 +46,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         BuildSliders();
+        SpeedSlider_ValueChanged(this, null!);
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _debounce.Tick += async (_, _) => { _debounce.Stop(); await GenerateAsync(); };
         _ready = true;
@@ -69,6 +70,8 @@ public partial class MainWindow : Window
             {
                 group = spec.Group;
                 ParamPanel.Children.Add(new TextBlock { Text = group, Style = (Style)FindResource("Header") });
+                if (group == "Paper & pen") BuildPaperAndPenPickers();
+                if (group == "Plotter") BuildPlotterPicker();
             }
             var label = new TextBlock { Text = spec.Label, ToolTip = ToolTipFor(spec), Cursor = System.Windows.Input.Cursors.Help };
             label.MouseLeftButtonUp += (_, _) => HelpWindow.Show(this, spec.Property);
@@ -77,19 +80,24 @@ public partial class MainWindow : Window
             DockPanel.SetDock(value, Dock.Right);
             head.Children.Add(value);
             head.Children.Add(label);
+            // The slider works in display units (cm for the border); the setting is stored in its own units.
             var slider = new Slider
             {
-                Minimum = spec.Min, Maximum = spec.Max, ToolTip = ToolTipFor(spec),
-                IsSnapToTickEnabled = spec.IsInt, TickFrequency = spec.IsInt ? 1 : (spec.Max - spec.Min) / 200,
+                Minimum = spec.Min * spec.Unit, Maximum = spec.Max * spec.Unit, ToolTip = ToolTipFor(spec),
+                IsSnapToTickEnabled = spec.IsInt, TickFrequency = spec.IsInt ? spec.Unit : (spec.Max - spec.Min) * spec.Unit / 200,
                 Margin = new Thickness(0, 0, 0, 4),
             };
             slider.ValueChanged += (_, e) =>
             {
                 if (_suppress) return;
-                object v = spec.IsInt ? (object)(spec.Prop.PropertyType == typeof(int) ? (int)Math.Round(e.NewValue) : Math.Round(e.NewValue)) : e.NewValue;
+                double stored = e.NewValue / spec.Unit;
+                object v = spec.IsInt ? (object)(spec.Prop.PropertyType == typeof(int) ? (int)Math.Round(stored) : Math.Round(stored)) : stored;
                 spec.Prop.SetValue(_settings, v);
                 value.Text = Format(spec);
-                ScheduleRegen();
+                if (spec.Property == nameof(WalkerSettings.PenWidthMm)) _settings.PenName = "";
+                SyncPickers();
+                UpdateSheet();
+                if (spec.Redraws) ScheduleRegen(); else UpdatePlotInfo();
             };
             ToolTipService.SetShowDuration(label, 60_000);
             ToolTipService.SetShowDuration(slider, 60_000);
@@ -121,23 +129,196 @@ public partial class MainWindow : Window
 
     void Help_Click(object sender, RoutedEventArgs e) => HelpWindow.Show(this);
 
-    string Format(ParamSpec spec)
-    {
-        double v = Convert.ToDouble(spec.Prop.GetValue(_settings), CultureInfo.InvariantCulture);
-        return spec.IsInt ? v.ToString("0", CultureInfo.InvariantCulture) : v.ToString("0.00", CultureInfo.InvariantCulture);
-    }
+    string Format(ParamSpec spec) => spec.Format(spec.Get(_settings));
 
     void RefreshSliders()
     {
         _suppress = true;
         foreach (var (spec, slider, value) in _sliders)
         {
-            slider.Value = Convert.ToDouble(spec.Prop.GetValue(_settings), CultureInfo.InvariantCulture);
+            slider.Value = spec.Get(_settings) * spec.Unit;
             value.Text = Format(spec);
         }
         ModeBox.SelectedIndex = _settings.Mode == ColourMode.Cmyk ? 1 : 0;
         _suppress = false;
+        SyncPickers();
+        UpdateSheet();
+        UpdatePlotInfo();
     }
+
+    // ---- Paper, pen and plotter pickers ------------------------------------------------
+    ComboBox _paperBox = null!, _orientBox = null!, _penBox = null!, _plotterBox = null!;
+    TextBlock _penNote = null!;
+
+    void BuildPaperAndPenPickers()
+    {
+        _paperBox = new ComboBox { Margin = new Thickness(0, 0, 6, 0), ToolTip = "Standard paper sizes. The width and height sliders below follow; move them for a custom size." };
+        foreach (var p in PaperSize.All) _paperBox.Items.Add(new ComboBoxItem { Content = $"{p.Name}  ({p.WidthMm:0.#} × {p.HeightMm:0.#} mm)", Tag = p });
+        _paperBox.Items.Add(new ComboBoxItem { Content = "Custom size", IsEnabled = false });
+        _orientBox = new ComboBox { Width = 92 };
+        _orientBox.Items.Add("Portrait");
+        _orientBox.Items.Add("Landscape");
+        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        DockPanel.SetDock(_orientBox, Dock.Right);
+        row.Children.Add(_orientBox);
+        row.Children.Add(_paperBox);
+        ParamPanel.Children.Add(new TextBlock { Text = "Paper", Margin = new Thickness(0, 0, 0, 2) });
+        ParamPanel.Children.Add(row);
+
+        _penBox = new ComboBox { Margin = new Thickness(0, 0, 0, 2) };
+        _penBox.Items.Add(new ComboBoxItem { Content = "Custom (set the width below)" });
+        string brand = "";
+        foreach (var p in PenSpec.All)
+        {
+            if (p.Brand != brand)
+            {
+                brand = p.Brand;
+                _penBox.Items.Add(new ComboBoxItem { Content = brand, IsEnabled = false, FontWeight = FontWeights.SemiBold, Foreground = Brushes.Gray });
+            }
+            _penBox.Items.Add(new ComboBoxItem
+            {
+                Content = $"{p.Name}  –  {p.LineMm:0.00} mm{(p.Cmyk ? "  ·  CMYK colours" : "")}", Tag = p, Padding = new Thickness(12, 1, 4, 1),
+                ToolTip = $"{p.Name}: line about {p.LineMm:0.00} mm on smooth paper. Colours: {p.Colours}.",
+            });
+        }
+        _penNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 0, 0, 6) };
+        ParamPanel.Children.Add(new TextBlock { Text = "Pen", Margin = new Thickness(0, 0, 0, 2) });
+        ParamPanel.Children.Add(_penBox);
+        ParamPanel.Children.Add(_penNote);
+
+        _paperBox.SelectionChanged += (_, _) => { if (!_suppress && _paperBox.SelectedItem is ComboBoxItem { Tag: PaperSize }) ApplyPaper(); };
+        _orientBox.SelectionChanged += (_, _) => { if (!_suppress) ApplyPaper(); };
+        _penBox.SelectionChanged += (_, _) =>
+        {
+            if (_suppress) return;
+            if (_penBox.SelectedItem is ComboBoxItem { Tag: PenSpec pen })
+            {
+                _settings.PenName = pen.Name;
+                _settings.PenWidthMm = pen.LineMm;
+            }
+            else _settings.PenName = "";
+            RefreshSliders();
+            ScheduleRegen();
+        };
+    }
+
+    void ApplyPaper()
+    {
+        bool landscape = _orientBox.SelectedIndex == 1;
+        if (_paperBox.SelectedItem is ComboBoxItem { Tag: PaperSize p })
+        {
+            _settings.PaperWidthMm = landscape ? p.HeightMm : p.WidthMm;
+            _settings.PaperHeightMm = landscape ? p.WidthMm : p.HeightMm;
+        }
+        else if (landscape != _settings.PaperWidthMm > _settings.PaperHeightMm)
+            (_settings.PaperWidthMm, _settings.PaperHeightMm) = (_settings.PaperHeightMm, _settings.PaperWidthMm);
+        RefreshSliders();
+        ScheduleRegen();
+    }
+
+    void BuildPlotterPicker()
+    {
+        _plotterBox = new ComboBox { Margin = new Thickness(0, 0, 0, 6), ToolTip = "Your AxiDraw model: the app warns if the drawing won't fit its travel." };
+        foreach (var p in PlotterSpec.All) _plotterBox.Items.Add(new ComboBoxItem { Content = $"{p.Name}  ({p.TravelXMm:0} × {p.TravelYMm:0} mm)", Tag = p });
+        _plotterBox.SelectionChanged += (_, _) =>
+        {
+            if (_suppress || _plotterBox.SelectedItem is not ComboBoxItem { Tag: PlotterSpec p }) return;
+            _settings.Plotter = p.Name;
+            UpdatePlotInfo();
+        };
+        ParamPanel.Children.Add(_plotterBox);
+    }
+
+    /// <summary>Point the paper, pen and plotter lists at the current settings.</summary>
+    void SyncPickers()
+    {
+        if (_paperBox is null) return;
+        bool was = _suppress;
+        _suppress = true;
+        var (paper, landscape) = PaperSize.Match(_settings.PaperWidthMm, _settings.PaperHeightMm);
+        _paperBox.SelectedIndex = paper is null ? _paperBox.Items.Count - 1 : Array.IndexOf(PaperSize.All, paper);
+        _orientBox.SelectedIndex = paper is null ? (_settings.PaperWidthMm > _settings.PaperHeightMm ? 1 : 0) : landscape ? 1 : 0;
+
+        var pen = PenSpec.Find(_settings.PenName);
+        if (pen is not null && Math.Abs(pen.LineMm - _settings.PenWidthMm) > 0.005) pen = null;
+        _penBox.SelectedItem = pen is null ? _penBox.Items[0] : _penBox.Items.OfType<ComboBoxItem>().First(i => ReferenceEquals(i.Tag, pen));
+        _penNote.Text = pen is null
+            ? "Pick your pen for its line width, or measure a test line and set the width below."
+            : $"Colours: {pen.Colours}. Widths are typical lines on smooth paper; soft paper and slow speeds draw wider.";
+        if (_settings.Mode == ColourMode.Cmyk && pen is not { Cmyk: true })
+            _penNote.Text += " For CMYK you need cyan, magenta, yellow and black in the same pen: Stabilo point 88, Staedtler triplus fineliner or Faber-Castell Grip Finepen.";
+
+        var plotter = PlotterSpec.Find(_settings.Plotter);
+        _plotterBox.SelectedItem = _plotterBox.Items.OfType<ComboBoxItem>().First(i => ReferenceEquals(i.Tag, plotter));
+        _suppress = was;
+    }
+
+    /// <summary>Size the on-screen sheet to the paper, and place the drawing and the border line on it.</summary>
+    void UpdateSheet()
+    {
+        var s = _settings;
+        Sheet.Width = s.PaperWidthMm;
+        Sheet.Height = s.PaperHeightMm;
+        Canvas.SetLeft(BorderGuide, s.MarginMm); Canvas.SetTop(BorderGuide, s.MarginMm);
+        BorderGuide.Width = Math.Max(1, s.PaperWidthMm - 2 * s.MarginMm);
+        BorderGuide.Height = Math.Max(1, s.PaperHeightMm - 2 * s.MarginMm);
+        BorderGuide.Visibility = s.MarginMm > 0 ? Visibility.Visible : Visibility.Collapsed;
+        int w = _drawing?.Width ?? _img?.Width ?? 0, h = _drawing?.Height ?? _img?.Height ?? 0;
+        if (w > 0)
+        {
+            var l = PageLayout.Fit(s, w, h);
+            Canvas.SetLeft(MainImage, l.OffsetXMm); Canvas.SetTop(MainImage, l.OffsetYMm);
+            MainImage.Width = w * l.MmPerPx;
+            MainImage.Height = h * l.MmPerPx;
+            SheetLabel.Text = $"{PaperName(s)} · drawing {w * l.MmPerPx / 10:0.0} × {h * l.MmPerPx / 10:0.0} cm · border {s.MarginMm / 10:0.0} cm";
+        }
+        else SheetLabel.Text = PaperName(s);
+        PenMarker.Width = PenMarker.Height = Math.Max(4, Math.Max(s.PaperWidthMm, s.PaperHeightMm) / 50);
+        PenMarker.StrokeThickness = PenMarker.Width / 6;
+    }
+
+    static string PaperName(WalkerSettings s)
+    {
+        var (p, landscape) = PaperSize.Match(s.PaperWidthMm, s.PaperHeightMm);
+        return p is null ? $"{s.PaperWidthMm:0} × {s.PaperHeightMm:0} mm paper" : $"{p.Name} {(landscape ? "landscape" : "portrait")}";
+    }
+
+    // ---- Plot time ----------------------------------------------------------------------
+    PlotTiming? _timing;
+    int _timingVersion;
+
+    /// <summary>Estimate the plot time (in the background: a CMYK drawing has a million points) and check the fit.</summary>
+    async void UpdatePlotInfo()
+    {
+        if (PlotInfo is null) return;
+        int w = _drawing?.Width ?? _img?.Width ?? 0, h = _drawing?.Height ?? _img?.Height ?? 0;
+        string? warning = w > 0 ? PlotterSpec.Find(_settings.Plotter).Check(_settings, w, h) : null;
+        PlotWarning.Text = warning ?? "";
+        PlotWarning.Visibility = warning is null ? Visibility.Collapsed : Visibility.Visible;
+        if (_drawing is null) { PlotInfo.Text = ""; return; }
+
+        // Time the drawing with the current plotter settings (they don't change the drawing itself).
+        var settings = _drawing.Settings.Clone();
+        settings.PenDownSpeed = _settings.PenDownSpeed;
+        settings.PlotAcceleration = _settings.PlotAcceleration;
+        var src = _drawing;
+        var d = new Drawing
+        {
+            Width = src.Width, Height = src.Height, Layers = src.Layers, Settings = settings, SeedText = src.SeedText,
+            Seed = src.Seed, ImportanceSource = src.ImportanceSource, CreatedUtc = src.CreatedUtc, SourcePath = src.SourcePath,
+        };
+        int version = ++_timingVersion;
+        var timing = await Task.Run(() => PlotSimulator.Time(d));
+        if (version != _timingVersion) return;
+        _timing = timing;
+        _timedDrawing = d;
+        var parts = d.Layers.Select((l, i) => $"{l.Ink.Name} {PlotTiming.Duration(timing.LayerSeconds[i])}");
+        PlotInfo.Text = $"Plot time ≈ {PlotTiming.Duration(timing.TotalSeconds)}"
+            + (d.Layers.Count > 1 ? $" ({string.Join(", ", parts)}) plus {timing.PenChanges} pen changes" : "")
+            + $". {timing.DrawMm / 1000:0} m of line at {settings.PenDownSpeed:0}% speed.";
+    }
+
+    Drawing? _timedDrawing;
 
     void ScheduleRegen()
     {
@@ -224,6 +405,8 @@ public partial class MainWindow : Window
             _drawing = drawing;
             await RenderFinishedAsync();
             ShowView();
+            UpdateSheet();
+            UpdatePlotInfo();
             Progress.Value = 1;
             StatusText.Text = $"Done in {sw.Elapsed.TotalSeconds:F1}s – seed {drawing.Seed} (\"{seedText}\").";
             UpdateStats();
@@ -278,42 +461,78 @@ public partial class MainWindow : Window
     }
 
     // ---- Replay --------------------------------------------------------------------
+    // The simulation plays the plot in plotter time: _simTime seconds into the current pen's run,
+    // advanced each frame by the real time elapsed × the speed-up.
+    double _simTime;
+    TimeSpan _lastFrame;
+    DateTime _pauseUntil;
+    readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+
+    double SpeedUp => Math.Pow(10, SpeedSlider.Value);
+
+    void SpeedSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SpeedText is null) return;
+        double x = SpeedUp;
+        SpeedText.Text = x < 10 ? $"×{x:0.#}" : $"×{x:0}";
+    }
+
     void Play_Click(object sender, RoutedEventArgs e)
     {
         if (_drawing is null || _renderer is null) return;
         if (_playing) { StopReplay(); return; }
+        if (_timing is null || _timedDrawing?.Layers != _drawing.Layers) { StatusText.Text = "Still timing the plot – try again in a moment."; UpdatePlotInfo(); return; }
         _renderer.Clear();
-        _playLayer = 0; _playIndex = 0;
+        _playLayer = 0; _playIndex = 0; _simTime = 0;
+        _lastFrame = _clock.Elapsed;
+        _pauseUntil = DateTime.MinValue;
         _playing = true;
         PlayButton.Content = "■ Stop";
         ViewDrawing.IsChecked = true;
+        PenMarker.Visibility = Visibility.Visible;
         CompositionTarget.Rendering += OnFrame;
     }
 
     void OnFrame(object? sender, EventArgs e)
     {
-        if (!_playing || _drawing is null || _renderer is null || _buf is null) return;
-        int budget = (int)Math.Pow(10, SpeedSlider.Value);
-        while (budget > 0 && _playLayer < _drawing.Layers.Count)
-        {
-            var layer = _drawing.Layers[_playLayer];
-            int to = Math.Min(layer.Points.Count - 1, _playIndex + budget);
-            _renderer.DrawRange(layer.Ink, layer.Points, _playIndex, to);
-            budget -= to - _playIndex;
-            _playIndex = to;
-            if (_playIndex >= layer.Points.Count - 1) { _playLayer++; _playIndex = 0; }
-        }
-        _renderer.CopyToBgra(_buf);
+        if (!_playing || _drawing is null || _renderer is null || _buf is null || _timing is null || _timedDrawing is null) return;
+        var now = _clock.Elapsed;
+        double dt = Math.Min(0.1, (now - _lastFrame).TotalSeconds);
+        _lastFrame = now;
+        if (DateTime.Now < _pauseUntil) return;   // pen change
+        var d = _timedDrawing;
+
+        _simTime += dt * SpeedUp;
+        var layer = d.Layers[_playLayer];
+        var (pos, down, index) = PlotSimulator.At(d, _timing, _playLayer, _simTime);
+        if (index > _playIndex) { _renderer.DrawRange(layer.Ink, layer.Points, _playIndex, index); _playIndex = index; }
+        _renderer.CopyToBgra(_buf);   // points are under half a millimetre apart, so the line keeps up with the pen
         _drawBmp!.WritePixels(new Int32Rect(0, 0, _renderer.Width, _renderer.Height), _buf, _renderer.Width * 4, 0);
-        if (_playLayer < _drawing.Layers.Count)
+
+        var l = PageLayout.Fit(d.Settings, d.Width, d.Height);
+        Canvas.SetLeft(PenMarker, pos.X * l.MmPerPx + l.OffsetXMm - PenMarker.Width / 2);
+        Canvas.SetTop(PenMarker, pos.Y * l.MmPerPx + l.OffsetYMm - PenMarker.Height / 2);
+        var ink = Color.FromRgb(layer.Ink.R, layer.Ink.G, layer.Ink.B);
+        PenMarker.Fill = down ? new SolidColorBrush(Color.FromArgb(150, ink.R, ink.G, ink.B)) : null;
+
+        double before = _timing.LayerSeconds.Take(_playLayer).Sum();
+        string pen = d.Layers.Count > 1 ? $"{layer.Ink.Name} pen ({_playLayer + 1} of {d.Layers.Count}) · " : "";
+        StatusText.Text = $"Simulating: {pen}{PlotTiming.Duration(before + Math.Min(_simTime, _timing.LayerSeconds[_playLayer]))} of {PlotTiming.Duration(_timing.TotalSeconds)} · {(down ? "pen down" : "pen up")} · ×{SpeedUp:0.#}";
+
+        if (_simTime >= _timing.LayerSeconds[_playLayer])
         {
-            var l = _drawing.Layers[_playLayer];
-            StatusText.Text = $"Replaying {l.Ink.Name}: {_playIndex:N0} / {l.Points.Count:N0} points";
-        }
-        else
-        {
-            StopReplay();
-            StatusText.Text = "Replay finished.";
+            _renderer.DrawRange(layer.Ink, layer.Points, _playIndex, layer.Points.Count - 1);
+            _playLayer++; _playIndex = 0; _simTime = 0;
+            if (_playLayer >= d.Layers.Count)
+            {
+                StopReplay();
+                _renderer.CopyToBgra(_buf);
+                _drawBmp.WritePixels(new Int32Rect(0, 0, _renderer.Width, _renderer.Height), _buf, _renderer.Width * 4, 0);
+                StatusText.Text = $"Plot finished: {PlotTiming.Duration(_timing.TotalSeconds)} of plotting" + (d.Layers.Count > 1 ? $", plus {_timing.PenChanges} pen changes." : ".");
+                return;
+            }
+            StatusText.Text = $"Pen change: put in the {d.Layers[_playLayer].Ink.Name} pen.";
+            _pauseUntil = DateTime.Now.AddSeconds(1.5);
         }
     }
 
@@ -322,7 +541,8 @@ public partial class MainWindow : Window
         if (!_playing) return;
         _playing = false;
         CompositionTarget.Rendering -= OnFrame;
-        PlayButton.Content = "▶ Replay";
+        PlayButton.Content = "▶ Simulate plot";
+        PenMarker.Visibility = Visibility.Collapsed;
     }
 
     async void Finish_Click(object sender, RoutedEventArgs e)
@@ -420,6 +640,7 @@ public partial class MainWindow : Window
             ViewDrawing.IsChecked = true;
             ShowView();
             UpdateStats();
+            UpdatePlotInfo();
             Progress.Value = 1;
 
             string Change(string name, double a, double c) => Math.Abs(a - c) < 1e-6 ? "" : $"\n{name} {a:0.00} → {c:0.00}";
@@ -440,6 +661,72 @@ public partial class MainWindow : Window
         {
             _gate.Release();
             EstimateButton.IsEnabled = true;
+            if (_cts == cts) CancelButton.IsEnabled = false;
+        }
+    }
+
+    // ---- Proof booklet ---------------------------------------------------------------
+    async void Booklet_Click(object sender, RoutedEventArgs e)
+    {
+        if (_photoPath is null) { StatusText.Text = "Open a photo first."; return; }
+        var dlg = new SaveFileDialog
+        {
+            Filter = "PDF, for printing (*.pdf)|*.pdf|HTML page, for the screen (*.html)|*.html",
+            FileName = $"{Path.GetFileNameWithoutExtension(_photoPath)}_{Sanitise(SeedBox.Text)}_{_settings.Mode.ToString().ToLowerInvariant()}_booklet",
+        };
+        if (dlg.ShowDialog(this) == true) await MakeBookletAsync(dlg.FileName);
+    }
+
+    /// <summary>Draw the variants and write the booklet to <paramref name="outPath"/> (.pdf or .html), then open it.</summary>
+    async Task MakeBookletAsync(string outPath, bool open = true)
+    {
+        if (_photoPath is null) return;
+        _debounce.Stop();
+        string key = $"{_photoPath}|{_settings.WorkingSize}|{ImportanceBox.SelectedIndex}|{_importancePng}";
+        if (_img is null || _importance is null || key != _importanceKey) await GenerateAsync();
+        if (_img is null || _importance is null) return;
+
+        _cts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        StopReplay();
+        var settings = _settings.Clone();
+        string seedText = SeedBox.Text, photoName = Path.GetFileName(_photoPath);
+        var source = _img.Source;
+        var importance = _importance;
+
+        CancelButton.IsEnabled = true;
+        BookletButton.IsEnabled = false;
+        var progress = new Progress<(int done, int total, string stage)>(p =>
+        {
+            if (cts.IsCancellationRequested) return;
+            bool drawing = p.stage == "Drawing";
+            Progress.Value = drawing ? 0.8 * p.done / p.total : 0.8 + 0.2 * p.done / p.total;
+            StatusText.Text = drawing ? $"Proof booklet: drawing {p.done} of {p.total}…" : $"Proof booklet: {p.stage.ToLowerInvariant()} {p.done} of {p.total}…";
+        });
+
+        await _gate.WaitAsync();
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var booklet = await Task.Run(() =>
+            {
+                var b = ProofBooklet.Build(source, importance, settings, seedText, photoName, 5, null, progress, cts.Token);
+                BookletWriter.Write(b, outPath, progress, cts.Token);
+                return b;
+            }, cts.Token);
+            if (cts.IsCancellationRequested) return;
+            Progress.Value = 1;
+            StatusText.Text = $"Proof booklet written in {sw.Elapsed.TotalSeconds:F0}s: {booklet.Pages.Count} settings, {Path.GetFileName(outPath)}.";
+            if (open) try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(outPath) { UseShellExecute = true }); }
+            catch { /* no viewer: the file is still written */ }
+        }
+        catch (OperationCanceledException) { StatusText.Text = "Proof booklet cancelled."; }
+        catch (Exception ex) { StatusText.Text = "Proof booklet failed: " + ex.Message; }
+        finally
+        {
+            _gate.Release();
+            BookletButton.IsEnabled = true;
             if (_cts == cts) CancelButton.IsEnabled = false;
         }
     }
@@ -468,6 +755,7 @@ public partial class MainWindow : Window
     {
         if (!_ready || _suppress) return;
         _settings.Mode = ModeBox.SelectedIndex == 1 ? ColourMode.Cmyk : ColourMode.Mono;
+        SyncPickers();
         ScheduleRegen();
     }
 
@@ -541,8 +829,13 @@ public partial class MainWindow : Window
 
     void Defaults_Click(object sender, RoutedEventArgs e)
     {
-        var mode = _settings.Mode;
-        _settings = new WalkerSettings { Mode = mode };
+        // Keep the colour mode and the physical setup (paper, border, pen, plotter): those describe your kit, not the look.
+        var o = _settings;
+        _settings = new WalkerSettings
+        {
+            Mode = o.Mode, PaperWidthMm = o.PaperWidthMm, PaperHeightMm = o.PaperHeightMm, MarginMm = o.MarginMm,
+            PenWidthMm = o.PenWidthMm, PenName = o.PenName, Plotter = o.Plotter, PenDownSpeed = o.PenDownSpeed, PlotAcceleration = o.PlotAcceleration,
+        };
         RefreshSliders();
         ScheduleRegen();
     }

@@ -74,7 +74,18 @@ public sealed class WalkerSettings
     public double PenWidthMm { get; set; } = 0.35;
     public double PaperWidthMm { get; set; } = 210;
     public double PaperHeightMm { get; set; } = 297;
+    /// <summary>Border between paper edge and drawing, in mm (shown in cm).</summary>
     public double MarginMm { get; set; } = 15;
+    /// <summary>Name of the pen picked from <see cref="PenSpec.All"/>, for the log; "" = custom width.</summary>
+    public string PenName { get; set; } = "";
+
+    // ---- Plotter (plot time and simulation only) ------------------------------------
+    /// <summary>AxiDraw model, by name from <see cref="PlotterSpec.All"/>.</summary>
+    public string Plotter { get; set; } = "AxiDraw V3 or SE/A4";
+    /// <summary>Pen-down speed, % of the AxiDraw's top speed (its software's default is 25).</summary>
+    public double PenDownSpeed { get; set; } = 25;
+    /// <summary>Acceleration, % (the AxiDraw software's default is 75).</summary>
+    public double PlotAcceleration { get; set; } = 75;
 
     public WalkerSettings Clone() => (WalkerSettings)MemberwiseClone();
 

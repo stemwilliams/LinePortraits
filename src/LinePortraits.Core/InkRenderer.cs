@@ -25,7 +25,16 @@ public sealed class InkRenderer
     readonly float[] _rgb;
     readonly double _scale;      // output px per working px
     readonly double _halfWidth;  // line half-width in output px
+    double _ox, _oy;             // top-left of the rendered window, in working px
     public float Opacity { get; set; } = 0.88f;
+
+    /// <summary>Render only a window of the drawing (working px), e.g. a close-up of the eyes.</summary>
+    public static InkRenderer ForWindow(Drawing d, double scale, double x, double y, double w, double h)
+    {
+        var layout = PageLayout.Fit(d.Settings, d.Width, d.Height);
+        double outPxPerMm = scale / layout.MmPerPx;
+        return new InkRenderer((int)Math.Ceiling(w), (int)Math.Ceiling(h), scale, d.Settings.PenWidthMm * outPxPerMm) { _ox = x, _oy = y };
+    }
 
     /// <param name="scale">Output pixels per working pixel.</param>
     /// <param name="lineWidthPx">Pen width in output pixels.</param>
@@ -60,7 +69,7 @@ public sealed class InkRenderer
         float ir = ink.R / 255f, ig = ink.G / 255f, ib = ink.B / 255f;
         to = Math.Min(to, pts.Count - 1);
         for (int i = Math.Max(0, from); i < to; i++)
-            Segment(pts[i].X * _scale, pts[i].Y * _scale, pts[i + 1].X * _scale, pts[i + 1].Y * _scale, ir, ig, ib);
+            Segment((pts[i].X - _ox) * _scale, (pts[i].Y - _oy) * _scale, (pts[i + 1].X - _ox) * _scale, (pts[i + 1].Y - _oy) * _scale, ir, ig, ib);
     }
 
     void Segment(double x0, double y0, double x1, double y1, float ir, float ig, float ib)

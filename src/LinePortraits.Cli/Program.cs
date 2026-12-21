@@ -19,6 +19,9 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
           --scale n             preview pixels per working pixel (default 2)
           --layers a,b          preview only these pens (e.g. black); the SVG keeps all
           --estimate            first search tone settings that match the photo (writes <out>_estimate.json)
+          --booklet file        write a proof booklet instead: file.pdf (print) or file.html (screen)
+          --steps 3|5           values per setting in the booklet (default 5)
+          --params a,b          only these settings in the booklet (e.g. TurnNoise,Momentum)
         """);
     return 1;
 }
@@ -30,6 +33,9 @@ string outBase = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(photo))!, P
 double scale = 2;
 string[]? onlyLayers = null; // preview only these pens, e.g. "black" or "cyan,magenta"
 bool estimate = false;
+string? booklet = null;
+int steps = 5;
+string[]? bookletParams = null;
 var settings = new WalkerSettings();
 
 for (int i = 1; i < args.Length; i++)
@@ -46,6 +52,9 @@ for (int i = 1; i < args.Length; i++)
         case "--scale": scale = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--layers": onlyLayers = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); break;
         case "--estimate": estimate = true; break;
+        case "--booklet": booklet = Next(); break;
+        case "--steps": steps = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+        case "--params": bookletParams = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); break;
         default: Console.Error.WriteLine($"Unknown option {args[i]}"); return 1;
     }
 }
@@ -88,8 +97,19 @@ if (estimate)
     File.WriteAllText(outBase + "_estimate.json", settings.ToJson());
 }
 
+if (booklet is not null)
+{
+    var bk = ProofBooklet.Build(img.Source, importance, settings, seedText, Path.GetFileName(photo), steps, bookletParams,
+        new EstimateProgress(p => Console.Write($"\r{p.stage} {p.done}/{p.total}   ")));
+    Console.WriteLine($"  drawings done at {sw.Elapsed.TotalSeconds:F0}s");
+    BookletWriter.Write(bk, booklet, new EstimateProgress(p => Console.Write($"\r{p.stage} {p.done}/{p.total}   ")));
+    Console.WriteLine();
+    Console.WriteLine($"Wrote {booklet}: {bk.Pages.Count} settings, {bk.Pages.Sum(p => p.Variants.Count - 1) + 1} drawings, in {sw.Elapsed.TotalSeconds:F0}s");
+    return 0;
+}
+
 int lastPct = -1;
-var drawing = PortraitGenerator.Generate(img.Source, importance, settings, seedText, photo,
+var drawing =PortraitGenerator.Generate(img.Source, importance, settings, seedText, photo,
     new ConsoleProgress(p =>
     {
         int pct = (int)(100 * (p.layer + Math.Min(1, p.f)) / p.layers);
@@ -113,6 +133,9 @@ if (importance.Protect is { } pr && pr.Data.Any(v => v > 0.5f))
 
 foreach (var l in drawing.Layers)
     Console.WriteLine($"  {l.Ink.Name,-8} points {l.Points.Count,8:N0}  length {l.LengthPx,10:N0}px  completion {l.Completion:P0}  face share {l.FaceShare:P0} (target {l.FaceBudget:P0})");
+var plotTime = PlotSimulator.Time(drawing);
+Console.WriteLine($"Plot time ≈ {PlotTiming.Duration(plotTime.TotalSeconds)} at {settings.PenDownSpeed:0}% speed ({plotTime.DrawMm / 1000:0} m of line" + (plotTime.PenChanges > 0 ? $", plus {plotTime.PenChanges} pen changes)" : ")"));
+if (PlotterSpec.Find(settings.Plotter).Check(settings, drawing.Width, drawing.Height) is { } fit) Console.WriteLine("Warning: " + fit);
 
 File.WriteAllText(outBase + ".svg", SvgExporter.ToSvg(drawing));
 File.WriteAllText(outBase + ".json", drawing.ToLogJson());

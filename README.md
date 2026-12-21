@@ -15,7 +15,7 @@ The line is a momentum-driven random walk. It scribbles densely where the image 
 
 3. Open a photo (Ctrl+O, or drop a file on the window). Adjust the sliders; with auto-regenerate on, the drawing updates half a second after each change. Hover over a setting to see what lowering or raising it does; click its name, or press **F1**, for the full help, including a getting-started guide.
 4. Press **Estimate tone settings** to have the app find tone settings that match the photo (about a minute; **Undo estimate** goes back).
-5. Press **Replay** to watch the line build up, then **Export SVG + log** (Ctrl+S).
+5. Press **Simulate plot** to watch the AxiDraw draw it and see how long it will take, then **Export SVG + log** (Ctrl+S).
 
 Requires the .NET 9 SDK on Windows.
 
@@ -24,8 +24,8 @@ Requires the .NET 9 SDK on Windows.
 | Project | What it does |
 |---|---|
 | `LinePortraits.Core` | The engine, with no dependencies: walker, CMYK separation, ink-multiply preview renderer, SVG export, seeding |
-| `LinePortraits.Vision` | OpenCvSharp and ONNX Runtime: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), face parsing (skin, features, hair, clothes), importance map, catchlights, overlays |
-| `LinePortraits.App` | WPF window: sliders, replay, Drawing / Photo / Importance views, thumbnail test, export, help. Every slider's range and help text lives in `Parameters.cs`, which also builds the Help window. |
+| `LinePortraits.Vision` | OpenCvSharp and ONNX Runtime: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), face parsing (skin, features, hair, clothes), importance map, catchlights, overlays, proof booklet writer (PDF and HTML) |
+| `LinePortraits.App` | WPF window: sliders, replay, Drawing / Photo / Importance views, thumbnail test, export, help. Every slider's range and help text lives in `Parameters.cs` (in Core), which also builds the Help window and the proof booklet's pages. |
 | `LinePortraits.Cli` | Batch and reproducible renders without the window |
 
 ## How the walker works
@@ -74,6 +74,28 @@ On the test photos (CMYK, seed "hello"):
 
 What is left is mostly a trade-off between regions that these settings can't separate: on the second photo, more ink for the pale skin also overdarkens the hair and shirt. *Density* is capped at 2: without the cap it climbed to 3 on that photo, filling the hair and shirt in solid black (the score can't see lost texture) and lengthening the plot, and it still scored worse (5.5) than the capped search.
 
+## Paper, pen and plotter
+
+- **Paper:** pick a standard size (A5–A1, US Letter, Legal, Tabloid, 5×7, 8×10, 9×12 and 11×14 in, 20 and 30 cm squares) and portrait or landscape; the width and height sliders follow, or move them for a custom size. The preview shows the whole sheet, with the border as a dashed line.
+- **Border (cm):** blank paper between the edge of the sheet and the drawing, on the tighter side. Leave room for tape or clips.
+- **Pen:** pick from about 30 pens that fit an AxiDraw holder: Sakura Pigma Micron, Staedtler Pigment Liner, Uni Pin, Copic Multiliner, Faber-Castell Pitt, the colour fineliners that come in cyan, magenta, yellow and black (Stabilo point 88, Staedtler triplus, Faber-Castell Grip Finepen), Pilot V5/V7 and G-2, Sakura Gelly Roll, Uni-ball Signo and Sharpie. Each sets the pen width to the pen's typical line on smooth paper. These are approximate: makers' sizes are nominal, fibre tips spread on soft paper, and gel lines thin out at speed, so measure a test plot if the tone matters.
+- **Plotter:** your AxiDraw model (V3/SE A4, A3, XLX, SE/A2, SE/A1, MiniKit), with pen-down speed and acceleration as percentages, as in the AxiDraw software (defaults 25 and 75). The app warns if the drawing won't fit the model's travel, even turned sideways. These settings don't change the drawing.
+
+## Plot simulation
+
+**Simulate plot** draws the line as the AxiDraw will: pen by pen, in plotting order, at the plotter's speed (sped up ×1 to ×3000 with the slider), with a ring showing the pen (filled when down, hollow when travelling). In CMYK it pauses at each pen change. Under the buttons is the estimated plot time, per pen and in total.
+
+The timing uses a motion model like a plotter's planner: the pen slows for each curve (junction deviation 0.05 mm), accelerates and brakes at the set rate, and never exceeds the set speed. Top speed and acceleration follow the AxiDraw software's defaults (about 220 mm/s in its default fine-resolution mode, 40 in/s² at 100%). It is an estimate, not a measurement: likely within 20–30%. On the test photo, an A4 plot with a 2 cm border at 25% speed takes about 31 min in mono (88 m of line) and 1 h 14 min in CMYK (209 m, plus three pen changes). The command line prints the same estimate.
+
+## Proof booklet
+
+**Proof booklet…** (and `--booklet` on the command line) draws the photo again with each style setting varied in turn, every other setting as it is now. Each setting gets five values: its minimum, halfway down, the current value, halfway up and its maximum (`--steps 3` gives halfway down, current, halfway up). Each drawing comes with a close-up of the eyes, its tone error and its line length; the current drawing is outlined in blue.
+
+- **PDF, for printing:** A4 landscape, a cover page with the photo, the base drawing and every setting, then a page per setting with its help text. About 15 MB.
+- **HTML, for the screen:** `name.html` with a `name_files` folder beside it (keep them together). A sidebar jumps between settings; click a drawing to open it full size; each drawing's **settings** file opens with **Load settings…**. About 50 MB.
+
+Up to 14 settings are varied: the Walk, Face and Colour settings and *Coverage radius*. Tone settings are left to *Estimate tone settings*, colour settings appear only in CMYK, *Hair flow* only with the face-parsing model, *Catchlight size* only when catchlights were found. On 16 cores a full CMYK booklet (57 drawings) takes about 80 s.
+
 ## Reproducibility
 
 Every drawing is seeded from the **seed message**: the same photo, settings and message always produce the same drawing, and a different message gives a different one.
@@ -102,6 +124,9 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 | `--out name` | Output base name |
 | `--scale n` | Preview pixels per working pixel |
 | `--estimate` | Search tone settings first; prints the report and writes `<out>_estimate.json` |
+| `--booklet file.pdf\|file.html` | Write a proof booklet instead of a drawing (`.png` writes the pages as images) |
+| `--steps 3\|5` | Values per setting in the booklet (default 5) |
+| `--params a,b` | Only these settings, by property name (e.g. `TurnNoise,Momentum`) |
 
 ## Known limitations
 

@@ -1,16 +1,24 @@
-using LinePortraits.Core;
-
-namespace LinePortraits.App;
+namespace LinePortraits.Core;
 
 /// <summary>One adjustable setting: its slider range and its help text.</summary>
 /// <param name="What">What the setting is, in one or two sentences.</param>
 /// <param name="Lower">What you see when you lower it.</param>
 /// <param name="Higher">What you see when you raise it.</param>
 public sealed record ParamSpec(string Group, string Property, string Label, double Min, double Max,
-    string What, string Lower, string Higher, bool IsInt = false)
+    string What, string Lower, string Higher, bool IsInt = false, double Unit = 1, int Decimals = -1, bool Redraws = true)
 {
+    // Unit: displayed value per stored value (0.1 shows a margin stored in mm as cm).
+    // Redraws: false for settings that don't change the drawing (plotter speed), so changing them doesn't regenerate.
     public System.Reflection.PropertyInfo Prop { get; } = typeof(WalkerSettings).GetProperty(Property)!;
-    public double Default => Convert.ToDouble(Prop.GetValue(new WalkerSettings()), System.Globalization.CultureInfo.InvariantCulture);
+    public double Default => Get(new WalkerSettings());
+    public double Get(WalkerSettings s) => Convert.ToDouble(Prop.GetValue(s), System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>A stored value as shown to the user, in display units.</summary>
+    public string Format(double stored)
+    {
+        int dp = Decimals >= 0 ? Decimals : IsInt ? 0 : 2;
+        return (stored * Unit).ToString("F" + dp, System.Globalization.CultureInfo.InvariantCulture);
+    }
 }
 
 /// <summary>
@@ -26,6 +34,7 @@ public static class Parameters
         ("Face", "How the face is treated differently from the rest. They need an importance map (Face landmarks or Edge density)."),
         ("Colour", "CMYK mode only: how the photo's colour is split between the four pens."),
         ("Paper & pen", "The physical plot. Set these to match your paper and pen: the tone model uses them to decide how many passes the line needs."),
+        ("Plotter", "Your AxiDraw: its size, and how fast it draws. These don't change the drawing, only the plot time estimate and the plot simulation."),
     ];
 
     public static readonly ParamSpec[] All =
@@ -121,24 +130,34 @@ public static class Parameters
 
         // ---- Paper & pen
         new("Paper & pen", nameof(WalkerSettings.PenWidthMm), "Pen width (mm)", 0.1, 1.5,
-            "Width of the line your pen actually draws. Drives the preview and the tone model.",
+            "Width of the line your pen actually draws on your paper. Drives the preview and the tone model. Pick your pen from the list above the sliders, or measure a test line: the same pen draws wider on soft or absorbent paper and at low speed.",
             "A finer pen: more passes and a longer plot for the same tone.",
             "A bolder pen: fewer passes, a more open, graphic line."),
-        new("Paper & pen", nameof(WalkerSettings.PaperWidthMm), "Paper width (mm)", 100, 600,
-            "Paper width. A4 = 210, A3 = 297.",
+        new("Paper & pen", nameof(WalkerSettings.PaperWidthMm), "Paper width (mm)", 100, 900,
+            "Paper width. Pick a standard size from the list above the sliders. A4 = 210, A3 = 297.",
             "A smaller drawing: each pen line covers more of it, so fewer passes.",
             "A larger drawing: more passes and a longer plot.", true),
-        new("Paper & pen", nameof(WalkerSettings.PaperHeightMm), "Paper height (mm)", 100, 850,
+        new("Paper & pen", nameof(WalkerSettings.PaperHeightMm), "Paper height (mm)", 100, 900,
             "Paper height. A4 = 297, A3 = 420.",
             "A smaller drawing: fewer passes.",
             "A larger drawing: more passes and a longer plot.", true),
-        new("Paper & pen", nameof(WalkerSettings.MarginMm), "Margin (mm)", 0, 50,
-            "Blank border around the drawing.",
+        new("Paper & pen", nameof(WalkerSettings.MarginMm), "Border (cm)", 0, 60,
+            "Blank border between the edge of the paper and the drawing, on the tighter side (the drawing keeps the photo's shape, so the other side gets more). Leave room for tape or clips holding the paper down.",
             "The drawing fills more of the sheet.",
-            "A wider white border and a smaller drawing.", true),
+            "A wider white border and a smaller drawing.", true, Unit: 0.1, Decimals: 1),
         new("Paper & pen", nameof(WalkerSettings.WorkingSize), "Working size (px)", 300, 1600,
             "Long side of the image the line is simulated on. Steps and coverage radius are measured in these pixels.",
             "Faster to generate, but coarser: fewer, larger loops relative to the face.",
             "Finer detail and smaller loops relative to the face (sharper eyes), but slower.", true),
+
+        // ---- Plotter (doesn't change the drawing, only the plot time and the simulation)
+        new("Plotter", nameof(WalkerSettings.PenDownSpeed), "Pen-down speed (%)", 5, 100,
+            "Drawing speed as a percentage of the AxiDraw's top speed (about 220 mm/s); the same number as “Pen-down speed” in the AxiDraw software, where 25 is the default. Only changes the plot time estimate and the simulation: set the same value in the AxiDraw software.",
+            "Slower, more even lines; felt and fibre tips lay down more ink. Longer plot.",
+            "Faster plot, but lines can skip or thin out, especially with gel and ballpoint pens.", true, Redraws: false),
+        new("Plotter", nameof(WalkerSettings.PlotAcceleration), "Acceleration (%)", 10, 100,
+            "How hard the AxiDraw speeds up and slows down, as in its software (default 75). A scribble is all curves, so the plotter spends most of its time slowing for them: this matters about as much as the speed.",
+            "Gentler, smoother motion; a longer plot.",
+            "Quicker through the curves; the machine may shake on a light table.", true, Redraws: false),
     ];
 }

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using LinePortraits.Core;
 
 namespace LinePortraits.App;
 
@@ -65,11 +66,11 @@ public sealed class HelpWindow : Window
             "Wait for the first drawing. With “Regenerate when a setting changes” ticked, it redraws half a second after every change; Generate (Ctrl+Enter) redraws by hand.",
             "Choose Mono or CMYK under Colour.",
             "Check the face was found: the note under Importance map says so, and the Importance overlay view shows it (bright = important, cyan dots = protected catchlights).",
-            "Set Paper & pen to your real paper size and pen width, so the tone of the plot matches the preview.",
+            "Under Paper & pen, pick your paper size, a border in cm and your pen from the lists, so the tone of the plot matches the preview; under Plotter, pick your AxiDraw.",
             "Press Estimate tone settings to let the app find Density, Darkness gamma, Light cutoff and Face budget values that match the photo's tone (about a minute). Undo estimate goes back.",
-            "Adjust the look: start with Legibility and Turn noise. Hover over any setting for what it does, or click its name for its entry here.",
+            "Adjust the look: start with Legibility and Turn noise. Hover over any setting for what it does, or click its name for its entry here. To see every style setting's effect side by side on your photo, make a Proof booklet… (under Output).",
             "Try a few seed messages: each gives a different drawing of the same photo with the same settings.",
-            "Use Replay to watch the line being drawn, and the thumbnail test (bottom right) to check the likeness still reads when small.",
+            "Press Simulate plot to watch the AxiDraw draw it and see how long the plot will take, and check the thumbnail test (bottom right): the likeness should still read when small.",
             "Export SVG + log… (Ctrl+S) for the plotter. The .json log holds the seed and every setting, so Load settings… can recreate the plot exactly."));
 
         // Controls
@@ -78,9 +79,11 @@ public sealed class HelpWindow : Window
         doc.Blocks.Add(Term("Colour", "Mono: one black pen, drawn from the photo's brightness. CMYK: the photo is split into four pens; each walks its own continuous line."));
         doc.Blocks.Add(Term("Importance map", "Which areas get more care. Face landmarks finds the face, eyes, brows, nose and mouth (it needs the model files in the models folder, and works for front-facing faces), and falls back to Edge density if no face is found. If the optional face-parsing model is installed, it also outlines the skin exactly and separates hair, ears, neck and clothes (the note under the menu says so), and the hair is drawn with strokes that follow the strands (see Hair flow). Edge density marks busy, detailed areas. None draws everything alike. Load greyscale PNG uses your own map: white = important."));
         doc.Blocks.Add(Term("Estimate tone settings", "Draws the photo about 18 times with different tone settings, side by side on all your processor cores, and keeps the one whose drawing best matches the photo's darkness. Regions that matter for a likeness count most: pupils, eyelids, brows, mouth and face skin, then hair, clothes and background (with no face found, a 3×3 grid). The result lists the changes and, for each region, the drawing's darkness against the photo's: + too dark, − too light. The tone error is the weighted average miss, in percentage points; 0 would be a perfect match. Only Density (up to 2, beyond which darks fill in solid and plots get long), Darkness gamma, Light cutoff and Face budget are changed: style settings have no right answer to measure. A good tone match isn't a guarantee of a good drawing, so judge the result, and Undo estimate if you preferred it before. It uses the current seed message, so another seed may favour slightly different values."));
-        doc.Blocks.Add(Term("Replay", "Animates the line in plotting order. Speed sets how many points are drawn per frame; Show finished jumps to the end."));
+        doc.Blocks.Add(Term("Paper, Pen and Plotter lists", "Paper picks a standard size and its orientation; the width and height sliders follow (move them for a custom size). The preview shows the whole sheet, with the border as a dashed line. Pen picks a pen you can buy and sets the pen width to its typical line on smooth paper; the note under it lists its colours. The widths are approximate: soft paper and slow speeds draw wider, and gel pens thinner at speed, so measure a test plot if the tone matters. Plotter picks your AxiDraw model; a warning appears under the plot time if the drawing won't fit its travel, even turned sideways."));
+        doc.Blocks.Add(Term("Simulate plot", "Draws the line as the AxiDraw will: pen by pen, in plotting order, at the plotter's real speed, sped up by the Speed slider (×1 is real time). The ring is the pen: filled while drawing, hollow while lifted and travelling. In CMYK it pauses at each pen change. Show finished jumps to the end. Under the buttons is the estimated plot time, per pen and in total; it follows Pen-down speed and Acceleration, and is an estimate, likely within 20–30%."));
         doc.Blocks.Add(Term("View", "Drawing, the original Photo, or the Importance overlay."));
         doc.Blocks.Add(Term("Output", "Export SVG + log writes the plot (.svg in millimetres, one Inkscape layer per pen), the log (.json) and the preview (.png). Save and Load settings keep your favourite settings; Defaults resets all sliders (keeping the colour mode)."));
+        doc.Blocks.Add(Term("Proof booklet", "Draws your photo again with each style setting varied in turn: its minimum, halfway down, the current value, halfway up and its maximum, with every other setting as it is now. Choose PDF to print it (A4 landscape, a page per setting) or HTML to browse it on screen (a page with a folder of images beside it; each drawing has a settings file you can open with Load settings…). Every drawing has a close-up of the eyes and its tone error and line length; the current drawing is outlined in blue. Settings that don't apply are left out: colour settings in mono, Hair flow without the face-parsing model. Tone settings aren't varied, since Estimate tone settings fits those. About 60 drawings, so a minute or two; Cancel stops it. All drawings use the current seed message, so small differences between them can be chance."));
         doc.Blocks.Add(Term("Stats", "Under the buttons: for each pen, its line length, completion (how much of its darkness got inked) and how much of its line fell inside the face. A completion well below 90% means the pen hit Max path length."));
 
         // Parameters
@@ -125,8 +128,7 @@ public sealed class HelpWindow : Window
         return doc;
     }
 
-    static string Fmt(ParamSpec spec, double v) =>
-        spec.IsInt ? v.ToString("0", CultureInfo.InvariantCulture) : v.ToString("0.##", CultureInfo.InvariantCulture);
+    static string Fmt(ParamSpec spec, double v) => spec.Format(v);
 
     static Paragraph H1(string t) => new(new Run(t)) { FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
     static Paragraph H2(string t) => new(new Run(t)) { FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 18, 0, 6) };

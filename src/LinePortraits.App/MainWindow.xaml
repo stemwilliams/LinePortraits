@@ -75,15 +75,20 @@
                     <!-- Sliders are generated in code from the parameter list -->
                     <StackPanel x:Name="ParamPanel"/>
 
-                    <TextBlock Style="{StaticResource Header}" Text="Replay"/>
+                    <TextBlock Style="{StaticResource Header}" Text="Plot simulation"/>
                     <WrapPanel>
-                        <Button x:Name="PlayButton" Content="▶ Replay" Click="Play_Click"/>
+                        <Button x:Name="PlayButton" Content="▶ Simulate plot" Click="Play_Click"
+                                ToolTip="Draws the line the way the AxiDraw will: in plotting order, pen by pen, at the plotter's speed (speeded up by the slider below), slowing for curves. The red ring is the pen; hollow when lifted."/>
                         <Button Content="Show finished" Click="Finish_Click"/>
                     </WrapPanel>
                     <DockPanel>
-                        <TextBlock Text="Speed" Width="60" VerticalAlignment="Center"/>
-                        <Slider x:Name="SpeedSlider" Minimum="1" Maximum="5" Value="3" ToolTip="Points drawn per frame (logarithmic)"/>
+                        <TextBlock Text="Speed" Width="44" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="SpeedText" DockPanel.Dock="Right" Width="54" TextAlignment="Right" Foreground="Gray" FontFamily="Consolas" VerticalAlignment="Center"/>
+                        <Slider x:Name="SpeedSlider" Minimum="0" Maximum="3.5" Value="1.5" ValueChanged="SpeedSlider_ValueChanged"
+                                ToolTip="How much faster than the real plotter the simulation runs: ×1 is real time, so you can watch the pen move at its true speed."/>
                     </DockPanel>
+                    <TextBlock x:Name="PlotInfo" TextWrapping="Wrap" Foreground="#555" FontSize="11.5" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="PlotWarning" TextWrapping="Wrap" Foreground="#B45309" FontSize="11.5" Margin="0,2,0,0" Visibility="Collapsed"/>
 
                     <TextBlock Style="{StaticResource Header}" Text="View"/>
                     <WrapPanel>
@@ -96,6 +101,8 @@
                     <WrapPanel>
                         <Button Content="Export SVG + log…" Click="ExportSvg_Click" ToolTip="Ctrl+S. Writes .svg, .json (seed + settings) and .png"/>
                         <Button Content="Save preview PNG…" Click="SavePng_Click"/>
+                        <Button x:Name="BookletButton" Content="Proof booklet…" Click="Booklet_Click"
+                                ToolTip="Draws the photo with each style setting varied in turn (everything else as now) and collects the drawings into a booklet: a PDF to print, or an HTML page to browse on screen. A few minutes."/>
                     </WrapPanel>
                     <WrapPanel>
                         <Button Content="Save settings…" Click="SaveSettings_Click"/>
@@ -110,12 +117,20 @@
 
         <!-- Canvas -->
         <Grid Background="#E9E7E2">
-            <Border Background="White" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <!-- The sheet of paper, in mm; the Viewbox scales it to the window. -->
+            <Border Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center" Background="White">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.25"/>
                 </Border.Effect>
-                <Image x:Name="MainImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Viewbox Stretch="Uniform">
+                    <Canvas x:Name="Sheet" Width="210" Height="297" Background="White" ClipToBounds="True">
+                        <Image x:Name="MainImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Rectangle x:Name="BorderGuide" Stroke="#9FB3CF" StrokeThickness="0.4" StrokeDashArray="6 4" IsHitTestVisible="False"/>
+                        <Ellipse x:Name="PenMarker" Width="4" Height="4" Stroke="#E11D48" StrokeThickness="0.6" Visibility="Collapsed" IsHitTestVisible="False"/>
+                    </Canvas>
+                </Viewbox>
             </Border>
+            <TextBlock x:Name="SheetLabel" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,10" Foreground="#888" FontSize="11"/>
             <!-- Shown until a photo is opened -->
             <Border x:Name="GettingStarted" Background="White" BorderBrush="#DDD" BorderThickness="1" Padding="28,22"
                     HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
@@ -124,7 +139,7 @@
                     <TextBlock TextWrapping="Wrap" LineHeight="22">
                         1. Open a portrait photo (Ctrl+O), or drop one on this window.<LineBreak/>
                         2. Choose Mono (one pen) or CMYK (four pens) under Colour.<LineBreak/>
-                        3. Set Paper &amp; pen to your real paper and pen.<LineBreak/>
+                        3. Under Paper &amp; pen, pick your paper, border and pen.<LineBreak/>
                         4. Adjust the look; start with Legibility, Density and Turn noise.<LineBreak/>
                         5. Try a few seed messages, then Export SVG + log (Ctrl+S).
                     </TextBlock>
