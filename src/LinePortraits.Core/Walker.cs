@@ -79,6 +79,9 @@ public sealed class Walker
     /// <summary>Visits charged to a cell found holding only scraps: enough that it is almost never chosen again.</summary>
     const int ScrapPenalty = 20;
 
+    /// <summary>How much of a second lap (radians) the line may draw over its last one before it is thrown clear.</summary>
+    const double RelapLimit = 0.35 * Math.PI;
+
     /// <summary>Fraction of its ink a pass counts for on a fully dark, fully important pixel.</summary>
     const double DarkFeatureDiscount = 0.3;
 
@@ -202,7 +205,9 @@ public sealed class Walker
         double maxLen = s.PathLength * L;
         double strength = Math.Clamp(s.ImportanceStrength, 0, 1);
         double momentum = Math.Clamp(s.Momentum, 0, 0.99);
-        double margin = 0.02 * L;
+        // Narrow, so darkness running off the paper (clothes) can be worked: with a wide margin the line
+        // was sent to it and pushed back again and again, a starburst of arcs along the edge.
+        double margin = Math.Min(0.02 * L, 3 * s.PenRadius);
         double probeR = Math.Max(3 * s.BaseStep, 4 * s.PenRadius);
 
         var points = new List<Vector2>(1 << 16);
@@ -218,6 +223,8 @@ public sealed class Walker
         Vector2? target = null;
         int lost = 0, fails = 0, stepsOnTarget = 0, targetBudget = 0;
         long step = 0;
+        var orbit = new OrbitWatch(1.5 * s.PenRadius, 80 * s.PenRadius);
+        double escapeLeft = 0, escapeDir = 0;
 
         while (len < maxLen && _remaining > s.CompletionThreshold * _initial)
         {
@@ -236,7 +243,7 @@ public sealed class Walker
 
             // ---- "Where next": when the neighbourhood is used up, head for remaining darkness.
             lost = d < 0.04f ? lost + 1 : 0;
-            if (target is null && lost > 3)
+            if (target is null && lost > 3 && escapeLeft <= 0)
             {
                 target = ChooseTarget(new Vector2((float)px, (float)py), len, faceLen, strength, s);
                 if (target is null) { if (++fails > 6) break; }
@@ -250,11 +257,15 @@ public sealed class Walker
             if (target is { } t)
             {
                 double dist = Math.Sqrt((t.X - px) * (t.X - px) + (t.Y - py) * (t.Y - py));
+                bool gaveUp = ++stepsOnTarget > targetBudget;
                 if (dist < 3 * s.BaseStep + s.PenRadius
-                    || (d > 0.25f && stepsOnTarget > 4)
+                    || (d > 0.25f && stepsOnTarget > 5)
                     || (dist < probeR && DemandAt(t.X, t.Y) < 0.04f) // arrived somewhere already used up
-                    || ++stepsOnTarget > targetBudget)
+                    || gaveUp)
+                {
+                    if (gaveUp) LeaveAlone(t, 0); // it couldn't be reached: don't keep trying
                     target = null;
+                }
             }
 
             // ---- Momentum-smoothed turning noise: darker = more agitated.
@@ -430,6 +441,9 @@ public sealed class Walker
                 }
             }
 
+            // ---- Thrown clear of an orbit: nothing else steers until the line is well away from it.
+            if (escapeLeft > 0) heading = TurnToward(heading, escapeDir, 0.6);
+
             // ---- Keep off the paper edge.
             double edgeDist = Math.Min(Math.Min(px, _w - px), Math.Min(py, _h - py));
             if (edgeDist < margin)
@@ -468,6 +482,20 @@ public sealed class Walker
             if (_hasImportance && wRaw >= FaceThreshold) faceLen += seg;
             px = nx; py = ny;
             points.Add(new Vector2((float)px, (float)py));
+
+            // ---- Orbit check. The curl limit above only sees the line's own curl; steering (towards a
+            // target, back inside a dark area) can also bend it round and round at a steady radius. So
+            // watch the path itself, and once it starts to retrace its last lap, throw it clear.
+            if (escapeLeft > 0) escapeLeft -= seg;
+            else if (orbit.Add(px, py, seg) > RelapLimit)
+            {
+                var (centre, radius) = orbit.Lap();
+                escapeDir = EscapeDirection(px, py, heading, centre, radius);
+                escapeLeft = 3 * radius + 4 * s.PenRadius;
+                angVel = 0; spin = 0; target = null; lost = 0;
+                LeaveAlone(centre, radius);
+                orbit.Reset();
+            }
         }
 
         progress?.Report(1);
@@ -481,6 +509,104 @@ public sealed class Walker
             LengthPx = len,
             Seed = seed,
         };
+    }
+
+    /// <summary>
+    /// The way out of an orbit: ahead or outwards, never back across the ring, preferring darkness that
+    /// still needs ink and avoiding pale paper.
+    /// </summary>
+    double EscapeDirection(double x, double y, double heading, Vector2 centre, double radius)
+    {
+        double outward = Math.Atan2(y - centre.Y, x - centre.X);
+        double best = outward, bestScore = double.MinValue;
+        for (int k = -5; k <= 5; k++)
+        {
+            double a = outward + k * (Math.PI / 12);
+            double score = 0.3 * Math.Cos(AngleDiff(a, heading)); // leaving on the tangent looks most natural
+            for (int q = 1; q <= 4; q++)
+            {
+                double ex = x + q * radius * Math.Cos(a), ey = y + q * radius * Math.Sin(a);
+                score += DemandAt(ex, ey) - (IsPale(ex, ey) ? 0.5 : 0);
+            }
+            if (score > bestScore) { bestScore = score; best = a; }
+        }
+        return best;
+    }
+
+    /// <summary>Make the cells under an orbit unlikely targets, so the line isn't drawn straight back to it.</summary>
+    void LeaveAlone(Vector2 centre, double radius)
+    {
+        int x0 = Math.Max(0, (int)((centre.X - radius) / Cell)), x1 = Math.Min(_cw - 1, (int)((centre.X + radius) / Cell));
+        int y0 = Math.Max(0, (int)((centre.Y - radius) / Cell)), y1 = Math.Min(_ch - 1, (int)((centre.Y + radius) / Cell));
+        for (int cy = y0; cy <= y1; cy++)
+            for (int cx = x0; cx <= x1; cx++)
+                _cellVisits[cy * _cw + cx] += 3;
+    }
+
+    /// <summary>Watches the drawn path for laps that retrace the one before.</summary>
+    sealed class OrbitWatch(double tolerance, double maxLap)
+    {
+        const int Size = 512;
+        readonly double[] _x = new double[Size], _y = new double[Size], _turn = new double[Size], _len = new double[Size];
+        int _n, _lapStart;
+        double _relap;
+
+        public void Reset() { _n = 0; _relap = 0; }
+
+        /// <summary>Add a point; returns how far (radians) the path has now retraced its previous lap.</summary>
+        public double Add(double x, double y, double seg)
+        {
+            int i = _n % Size, p = (_n + Size - 1) % Size;
+            _x[i] = x; _y[i] = y;
+            double turned = 0;
+            if (_n == 0) { _turn[i] = 0; _len[i] = 0; }
+            else
+            {
+                _len[i] = _len[p] + seg;
+                if (_n >= 2)
+                {
+                    int pp = (_n + Size - 2) % Size;
+                    turned = AngleDiff(Math.Atan2(y - _y[p], x - _x[p]), Math.Atan2(_y[p] - _y[pp], _x[p] - _x[pp]));
+                }
+                _turn[i] = _turn[p] + turned;
+            }
+            _n++;
+
+            // One full turn ago, was the line in the same place?
+            for (int k = 1; k < Math.Min(_n, Size); k++)
+            {
+                int j = (_n - 1 - k) % Size;
+                if (_len[i] - _len[j] > maxLap) break;
+                if (Math.Abs(_turn[i] - _turn[j]) < 2 * Math.PI) continue;
+                // Distance to the line there, not to its points: long steps put those several px apart.
+                if (Math.Min(ToSegment(x, y, j, (j + 1) % Size), k + 1 < Math.Min(_n, Size) ? ToSegment(x, y, (j + Size - 1) % Size, j) : double.MaxValue) > tolerance) break;
+                _lapStart = k;
+                return _relap += Math.Abs(turned);
+            }
+            return _relap = 0;
+        }
+
+        double ToSegment(double x, double y, int a, int b)
+        {
+            double dx = _x[b] - _x[a], dy = _y[b] - _y[a], l2 = dx * dx + dy * dy;
+            double u = l2 < 1e-9 ? 0 : Math.Clamp(((x - _x[a]) * dx + (y - _y[a]) * dy) / l2, 0, 1);
+            double ex = x - _x[a] - u * dx, ey = y - _y[a] - u * dy;
+            return Math.Sqrt(ex * ex + ey * ey);
+        }
+
+        /// <summary>Centre and mean radius of the last lap.</summary>
+        public (Vector2 Centre, double Radius) Lap()
+        {
+            double sx = 0, sy = 0, sr = 0;
+            for (int k = 0; k < _lapStart; k++) { int j = (_n - 1 - k) % Size; sx += _x[j]; sy += _y[j]; }
+            sx /= _lapStart; sy /= _lapStart;
+            for (int k = 0; k < _lapStart; k++)
+            {
+                int j = (_n - 1 - k) % Size;
+                sr += Math.Sqrt((_x[j] - sx) * (_x[j] - sx) + (_y[j] - sy) * (_y[j] - sy));
+            }
+            return (new Vector2((float)sx, (float)sy), sr / _lapStart);
+        }
     }
 
     bool Blocked(double x, double y, double heading, double len)
@@ -612,7 +738,7 @@ public sealed class Walker
         // level at which it counts as travelling). Arriving at such a scrap, the line finds nothing,
         // picks another scrap nearby, and so on, lapping the same spot until the laps form a dark ring.
         // So a cell whose best spot is that thin is set aside for good and another is picked.
-        for (int attempt = 0; attempt < 6 && total > 0; attempt++)
+        for (int attempt = 0; attempt < top.Length && total > 0; attempt++)
         {
             double pick = _rng.Next() * total;
             for (int c = 0; c < scores.Length; c++)
