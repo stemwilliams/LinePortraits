@@ -104,6 +104,11 @@ public static class Parameters
             "Smaller highlights; at 0 a tiny catchlight may vanish in the line.",
             "Bigger white spots: livelier, glassier eyes; too big looks odd."),
 
+        new("Face", nameof(WalkerSettings.HairFlow), "Hair flow", 0, 1,
+            "In hair, how strongly the line runs along the strands instead of scribbling. Needs the face-parsing model, which finds the hair.",
+            "Hair is drawn like everything else: dense loops and curls.",
+            "Long, calm strokes that follow the way the hair lies; at the top end, hair can look combed."),
+
         // ---- Colour
         new("Colour", nameof(WalkerSettings.BlackGeneration), "Black generation", 0, 1,
             "How much of the grey in each colour is drawn with the black pen instead of cyan, magenta and yellow together.",

@@ -163,10 +163,68 @@ public static class FaceImportance
         using var protectF = new Mat();
         protect.ConvertTo(protectF, MatType.CV_32FC1, 1 / 255.0);
 
+        // Hair, softened at its edge, so the walker can switch to following the strands.
+        Raster? hair = null;
+        FlowField? flow = null;
+        if (parts is not null)
+        {
+            try { flow = StrandFlow(img.Path, W, H); } catch { /* fall back to the working image */ }
+            using var hm = FaceParser.Mask(parts, FacePart.Hair, FacePart.Hat);
+            // Grow it a little before softening, so the strands are followed right out to the hair's
+            // edge (stray loops there read as a fuzzy outline) and fade only beyond it.
+            int grow = Math.Max(1, (int)Math.Round(eyeWidth * 0.25));
+            using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * grow + 1, 2 * grow + 1)))
+                Cv2.Dilate(hm, hm, k);
+            // ...but only outwards, never onto the face, ears or neck.
+            using (var body = FaceParser.Mask(parts, FacePart.Skin, FacePart.Nose, FacePart.BrowL, FacePart.BrowR,
+                       FacePart.EyeL, FacePart.EyeR, FacePart.Glasses, FacePart.Mouth, FacePart.LipUpper, FacePart.LipLower,
+                       FacePart.EarL, FacePart.EarR, FacePart.Earring, FacePart.Neck, FacePart.Necklace))
+                hm.SetTo(Scalar.All(0), body);
+            Cv2.GaussianBlur(hm, hm, new Size(0, 0), eyeWidth * 0.15);
+            using var hf = new Mat();
+            hm.ConvertTo(hf, MatType.CV_32FC1, 1 / 255.0);
+            hair = new Raster(W, H, MatBytes.GetFloats(hf));
+        }
+
         return new ImportanceMap(
             new Raster(W, H, MatBytes.GetFloats(importance)),
             new Raster(W, H, MatBytes.GetFloats(protectF)),
-            parts is null ? "face-landmarks" : "face-parts");
+            parts is null ? "face-landmarks" : "face-parts") { Hair = hair, Flow = flow };
+    }
+
+    /// <summary>
+    /// Strand directions from the full-resolution photo, where single hairs are still visible. Fine
+    /// gradients are turned into a structure tensor, smoothed so neighbouring strands agree, then
+    /// averaged down to the working size (averaging the tensor, not the angles, keeps it correct).
+    /// </summary>
+    static FlowField StrandFlow(string path, int W, int H)
+    {
+        using var raw = Cv2.ImDecode(File.ReadAllBytes(path), ImreadModes.Grayscale);
+        // Cap the work on very large photos; strands survive at 2400 px.
+        double scale = Math.Min(1, 2400.0 / Math.Max(raw.Width, raw.Height));
+        using var g = new Mat();
+        Cv2.Resize(raw, g, new Size(0, 0), scale, scale, InterpolationFlags.Area);
+        using var gf = new Mat();
+        g.ConvertTo(gf, MatType.CV_32FC1, 1 / 255.0);
+        Cv2.GaussianBlur(gf, gf, new Size(0, 0), 0.8);
+        using var gx = new Mat(); using var gy = new Mat();
+        Cv2.Sobel(gf, gx, MatType.CV_32FC1, 1, 0, 3);
+        Cv2.Sobel(gf, gy, MatType.CV_32FC1, 0, 1, 3);
+        using var xx = gx.Mul(gx).ToMat(); using var xy = gx.Mul(gy).ToMat(); using var yy = gy.Mul(gy).ToMat();
+        double sigma = Math.Max(g.Width, g.Height) * 0.012;
+        // Two scales added together: the fine one follows locks and partings; where it has no clear
+        // direction (a tousled crown), the coarse one still gives the overall fall of the hair.
+        Raster Down(Mat m)
+        {
+            using var fine = new Mat(); using var coarse = new Mat();
+            Cv2.GaussianBlur(m, fine, new Size(0, 0), sigma);
+            Cv2.GaussianBlur(m, coarse, new Size(0, 0), sigma * 3);
+            Cv2.Add(fine, coarse, fine);
+            using var small = new Mat();
+            Cv2.Resize(fine, small, new Size(W, H), 0, 0, InterpolationFlags.Area);
+            return new Raster(W, H, MatBytes.GetFloats(small));
+        }
+        return FlowField.FromTensor(Down(xx), Down(xy), Down(yy));
     }
 
     /// <summary>

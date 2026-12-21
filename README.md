@@ -50,6 +50,7 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
   - Overlapping passes saturate like real ink, so deep darks take proportionally more passes.
   - Important dark features (pupils, nostrils, the lip line) erase more slowly, so they get revisited. Pale skin in the face doesn't, so eyelids aren't over-inked.
 - **Face budget:** the choice of where to go next is weighted so that roughly *Face budget* of the line falls inside the face. Each pen's budget is capped by its own share of darkness in the face, so a pen whose face darkness is just the pupils doesn't keep shuttling to them.
+- **Hair** (*Hair flow*, needs the face-parsing model): in hair, the curl and the pull towards nearby darkness fade out, and the line runs along the strands instead. Strand directions come from the full-resolution photo (a smoothed structure tensor of its fine gradients), where single hairs are still visible. Trips across hair follow the strands only where they head towards the target, so the line doesn't circle it.
 - **Catchlights:** small bright highlights in each eye are found relative to their surroundings. The line steers around them, keeping a white spot at least *Catchlight size* across.
 - **Stopping:** when the remaining darkness falls below *Stop at remaining*, or *Max path length* is spent.
 
@@ -87,7 +88,7 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 - The face comes out lighter than the photo: about 52% ink in CMYK and 48.5% in mono, against 56% on the test photo. Raise *Density* to compensate.
 - Small rings are sometimes traced over and over, mostly in dense areas such as hair. The lap limit reduces them but doesn't remove them.
 - The face budget biases where the line goes next but doesn't enforce the share. Each pen's budget is also capped by how much of its darkness is in the face.
-- Hair is only separated from the background when the face-parsing model is installed. Even then it is drawn with the same strokes as everything else, just a little more carefully than the background.
+- Hair strokes need the face-parsing model; without it, hair is scribbled like everything else. The strand directions are only as good as the photo: on a small photo, or very curly or blurred hair, they come out patchy and the strokes wander. In CMYK the coloured pens still loop underneath the strands, so the effect is clearest in mono.
 - In CMYK, strongly coloured darks come out close to black, because the black pen takes over most of the dark tone. On the test photo, dark plum hair is drawn as near-black.
 - The Haar face detector handles front-facing portraits only. Profiles fall back to the edge-density map.
 - The preview shows ink as multiplied colour. Real fineliner inks differ, so test them against the screen.

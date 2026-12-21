@@ -57,6 +57,10 @@ public sealed class Walker
     /// <summary>Squared radius around a catchlight where edge following is off (its edge would make the line orbit it).</summary>
     readonly double _quietR2;
 
+    /// <summary>Hair mask and strand directions; both null when hair isn't known or Hair flow is 0.</summary>
+    readonly Raster? _hair;
+    readonly FlowField? _flow;
+
     /// <summary>How many times each target cell has been chosen: repeat trips to the same scraps cost more.</summary>
     readonly int[] _cellVisits;
     /// <summary>A pixel with less darkness than this, for this pen, is pale paper: any line there is unwanted ink.</summary>
@@ -94,9 +98,15 @@ public sealed class Walker
         return Math.Clamp(penPx / (2 * s.PenRadius) / Math.Max(0.05, s.Density), 0.01, 1.0);
     }
 
-    public Walker(Raster inkAmount, ImportanceMap importance, Raster gx, Raster gy, WalkerSettings settings, int seed)
+    public Walker(Raster inkAmount, ImportanceMap importance, Raster gx, Raster gy, WalkerSettings settings, int seed,
+        FlowField? flow = null)
     {
         _s = settings;
+        if (flow is not null && importance.Hair is not null && settings.HairFlow > 0)
+        {
+            _hair = importance.Hair;
+            _flow = flow;
+        }
         _w = inkAmount.Width; _h = inkAmount.Height;
         _imp = importance.Weight;
         _hasImportance = importance.Source != "none" && settings.ImportanceStrength > 0;
@@ -213,6 +223,8 @@ public sealed class Walker
             float d = DemandAt(px, py);
             double wRaw = _hasImportance ? _imp.Sample(px, py) : 0;
             double w = wRaw * strength;
+            // Hair: how much this step behaves like a strand (0 outside hair).
+            double hf = _hair is null ? 0 : _hair.Sample(px, py) * Math.Clamp(s.HairFlow, 0, 1);
 
             // ---- "Where next": when the neighbourhood is used up, head for remaining darkness.
             lost = d < 0.04f ? lost + 1 : 0;
@@ -240,10 +252,12 @@ public sealed class Walker
             // ---- Momentum-smoothed turning noise: darker = more agitated.
             double sd = Math.Sqrt(Math.Min(1, d * 1.5));
             bool travelling = target is not null && d < 0.04f;
-            double noiseSd = s.TurnNoise * (travelling ? 0.08 : 0.15 + 0.85 * sd) * Lerp(1, 0.5, w);
-            // Light areas: let the spin die away so the line sweeps instead of curling.
-            double damp = travelling ? 0.5 : Lerp(1 - Math.Clamp(s.LightDamping, 0, 0.95), 1, sd);
+            double noiseSd = s.TurnNoise * (travelling ? 0.08 : 0.15 + 0.85 * sd) * Lerp(1, 0.5, w) * Lerp(1, 0.1, hf);
+            // Light areas: let the spin die away so the line sweeps instead of curling. Hair: calmer still.
+            double damp = (travelling ? 0.5 : Lerp(1 - Math.Clamp(s.LightDamping, 0, 0.95), 1, sd)) * Lerp(1, 0.4, hf);
             angVel = momentum * damp * angVel + _rng.Gaussian() * noiseSd;
+            // Hair: little curl left, so the strand steering below sets the line's course.
+            angVel *= Lerp(1, 0.1, hf);
 
             // Step: short in darkness and important areas, long in light areas.
             double stepLen = s.BaseStep * Lerp(s.LightStepMultiplier, 0.6, Math.Sqrt(Math.Min(1, d * 1.5))) * Lerp(1, 0.35, w);
@@ -267,8 +281,29 @@ public sealed class Walker
             }
             if (dsum > 1e-4)
             {
-                double amt = Math.Min(0.5, s.Attraction * (1 + 1.5 * w) * (dsum / 7) * 2);
+                // In hair, darkness across the strands pulls less, so the line keeps to the strand.
+                double amt = Math.Min(0.5, s.Attraction * (1 + 1.5 * w) * (dsum / 7) * 2) * Lerp(1, 0.15, hf);
                 heading = TurnToward(heading, Math.Atan2(gys, gxs), amt);
+            }
+
+            // ---- Hair: run along the strands. The orientation has no front or back, so take whichever
+            // way is closer to the current heading. Where the texture has no clear direction, ease off.
+            // While travelling it still applies, at half strength, so trips across hair sweep along it.
+            if (hf > 0.02)
+            {
+                double strand = _flow!.Angle.At(px, py);
+                double clarity = Math.Min(1, _flow.Coherence.Sample(px, py) * 2.5);
+                // Travelling: follow the strand only where it heads roughly towards the target, the way
+                // that does, or the line circles the target instead of reaching it.
+                if (travelling && target is { } tt)
+                {
+                    double toTarget = Math.Atan2(tt.Y - py, tt.X - px);
+                    if (Math.Abs(AngleDiff(strand, toTarget)) > Math.PI / 2) strand += Math.PI;
+                    double off = Math.Abs(AngleDiff(strand, toTarget));
+                    clarity *= Math.Max(0, 1 - off / (Math.PI / 3));
+                }
+                else if (Math.Abs(AngleDiff(strand, heading)) > Math.PI / 2) strand += Math.PI;
+                heading = TurnToward(heading, strand, Math.Min(0.9, 1.4 * hf * clarity) * (travelling ? 0.5 : 1));
             }
 
             // ---- Travel through darkness: on the way to a target, bend towards this pen's darkness

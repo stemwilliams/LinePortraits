@@ -9,6 +9,10 @@ public sealed class ImportanceMap
     public Raster Weight { get; }
     public Raster? Protect { get; }
     public string Source { get; }
+    /// <summary>0..1 hair mask (from face parsing), where the line follows the strands. Null = no hair known.</summary>
+    public Raster? Hair { get; init; }
+    /// <summary>Strand directions measured on the full-resolution photo; null = estimate from the working image.</summary>
+    public FlowField? Flow { get; init; }
 
     public ImportanceMap(Raster weight, Raster? protect, string source)
     {
@@ -36,6 +40,49 @@ public sealed class ImportanceMap
         for (int i = 0; i < blurred.Data.Length; i++)
             blurred.Data[i] = 0.05f + 0.95f * Math.Clamp((blurred.Data[i] - lo) / range, 0f, 1f);
         return new ImportanceMap(blurred, null, "edge-density");
+    }
+}
+
+/// <summary>
+/// Local stroke direction of the image's texture (hair strands), from the smoothed structure tensor
+/// of the gradients. Direction is an orientation (0..π): a line may run along it either way.
+/// </summary>
+public sealed class FlowField
+{
+    /// <summary>Strand orientation in radians, perpendicular to the dominant gradient.</summary>
+    public Raster Angle { get; }
+    /// <summary>0..1: how clearly one direction dominates (0 = no clear direction).</summary>
+    public Raster Coherence { get; }
+
+    FlowField(Raster angle, Raster coherence) { Angle = angle; Coherence = coherence; }
+
+    /// <summary>From gradients at the working resolution: coarse, finds tone edges more than strands.</summary>
+    public static FlowField FromGradients(Raster gx, Raster gy, double sigma)
+    {
+        int w = gx.Width, h = gx.Height, n = w * h;
+        var jxx = new Raster(w, h); var jxy = new Raster(w, h); var jyy = new Raster(w, h);
+        for (int i = 0; i < n; i++)
+        {
+            float x = gx.Data[i], y = gy.Data[i];
+            jxx.Data[i] = x * x; jxy.Data[i] = x * y; jyy.Data[i] = y * y;
+        }
+        return FromTensor(jxx.Blur(sigma), jxy.Blur(sigma), jyy.Blur(sigma));
+    }
+
+    /// <summary>From an already smoothed structure tensor (gx², gx·gy, gy²), e.g. computed at a higher resolution.</summary>
+    public static FlowField FromTensor(Raster jxx, Raster jxy, Raster jyy)
+    {
+        int w = jxx.Width, h = jxx.Height, n = w * h;
+        var angle = new Raster(w, h); var coh = new Raster(w, h);
+        for (int i = 0; i < n; i++)
+        {
+            float a = jxx.Data[i], b = jxy.Data[i], c = jyy.Data[i];
+            float gradientAngle = 0.5f * MathF.Atan2(2 * b, a - c);
+            angle.Data[i] = gradientAngle + MathF.PI / 2;
+            float trace = a + c;
+            coh.Data[i] = trace > 1e-9f ? MathF.Sqrt((a - c) * (a - c) + 4 * b * b) / trace : 0;
+        }
+        return new FlowField(angle, coh);
     }
 }
 

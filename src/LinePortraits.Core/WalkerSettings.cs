@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace LinePortraits.Core;
@@ -54,6 +54,11 @@ public sealed class WalkerSettings
     public double EdgeFollow { get; set; } = 0.45;
     /// <summary>Minimum diameter (mm on paper) of the white spot kept at each detected catchlight. 0 = exact size.</summary>
     public double CatchlightMm { get; set; } = 1.2;
+    /// <summary>
+    /// 0..1: in hair (needs the face-parsing model), how strongly the line runs along the strands
+    /// instead of scribbling. 0 = hair drawn like everything else.
+    /// </summary>
+    public double HairFlow { get; set; } = 0.8;
 
     // ---- Colour ---------------------------------------------------------------
     public ColourMode Mode { get; set; } = ColourMode.Mono;
