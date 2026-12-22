@@ -79,7 +79,7 @@ What is left is mostly a trade-off between regions that these settings can't sep
 
 Spongenuity's CMYK portraits are built from many fine, overlapping strokes that follow the form of the face. Two things get close to that, and both are the defaults:
 
-- **Form flow** turns the round loops into long strokes that wrap round the face.
+- **Form flow** turns the round loops into long strokes that wrap round the face, and **Long strokes** (default 0.5) keeps those strokes unbroken for longer: at 0.5 half of the line is in strokes over about 6-8 cm on A3, against 4-6 cm at 0. Near 1 they sweep further still, but gather along folds and creases, which exaggerates them.
 - **A fine pen and more line:** a 0.2 mm pen (Sakura Pigma Micron 005, which comes in cyan, magenta, yellow and black), working size 1000, coverage radius 2.2 and max path length 1200. At this width the four colours mix optically into natural skin tones instead of reading as separate red and yellow loops.
 
 On the Mum test photo, CMYK, A4 with a 1.5 cm border:
@@ -97,7 +97,7 @@ The trade-offs:
 - **Tone.** With the fine pen, drawings at Density 1 come out lighter than the photo (Mum's face 45% ink against 56%). *Estimate tone settings* fixes this, usually by raising Density.
 - **A thick pen hides the strokes.** With a 0.35 mm pen or wider, Form flow changes little; lower the working size and max path length too, or the drawing takes far longer than it needs to.
 
-Settings files and plot logs saved earlier keep their own pen and sizes, and load with Form flow at 0, so they still reproduce their drawings.
+Settings files and plot logs saved earlier keep their own pen and sizes, and load with Form flow or Long strokes at 0 if they predate them. (Later fixes to the line itself, such as the orbit check, do change redrawn versions.)
 ## Removing the background
 
 With the optional matting model installed (see `models/README.md`), the **Background** setting (under Tone) fades the photo's background towards white paper before drawing: 1 draws it as photographed, 0 removes it, and values in between leave a lighter trace. It follows the matte's soft edge, so wispy hair fades out rather than being cut. The Photo view shows the photo as it will be drawn, the tone error and *Estimate tone settings* compare the drawing against that, and the proof booklet gives it a page.

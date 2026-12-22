@@ -71,6 +71,12 @@ public sealed class WalkerSettings
     /// setting existed load with 0, so they still reproduce their drawings.
     /// </summary>
     public double FormFlow { get; set; } = 1;
+    /// <summary>
+    /// 0..1: how far Form flow favours long, unbroken strokes: a firmer hold on the form, less curl, less
+    /// turning aside for nearby darkness, and new targets chosen ahead of the line rather than behind it.
+    /// Needs Form flow. Settings files and logs saved before this setting existed load with 0.
+    /// </summary>
+    public double LongStrokes { get; set; } = 0.5;
 
     /// <summary>Face finder model id ("yunet", "haar") or "auto" for the best installed.</summary>
     public string FaceFinder { get; set; } = "auto";
@@ -120,6 +126,8 @@ public sealed class WalkerSettings
         using var doc = JsonDocument.Parse(json);
         if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(FormFlow), out _))
             s.FormFlow = 0;
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(LongStrokes), out _))
+            s.LongStrokes = 0;
         return s;
     }
     public static JsonSerializerOptions JsonOptions => Json;

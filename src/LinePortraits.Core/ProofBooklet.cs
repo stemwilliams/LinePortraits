@@ -32,7 +32,7 @@ public static class ProofBooklet
     public static readonly string[] Properties =
     [
         nameof(WalkerSettings.TurnNoise), nameof(WalkerSettings.Momentum), nameof(WalkerSettings.LightDamping),
-        nameof(WalkerSettings.FormFlow), nameof(WalkerSettings.BaseStep), nameof(WalkerSettings.LightStepMultiplier), nameof(WalkerSettings.Attraction),
+        nameof(WalkerSettings.FormFlow), nameof(WalkerSettings.LongStrokes), nameof(WalkerSettings.BaseStep), nameof(WalkerSettings.LightStepMultiplier), nameof(WalkerSettings.Attraction),
         nameof(WalkerSettings.Containment), nameof(WalkerSettings.PenRadius),
         nameof(WalkerSettings.ImportanceStrength), nameof(WalkerSettings.EdgeFollow),
         nameof(WalkerSettings.CatchlightMm), nameof(WalkerSettings.HairFlow),

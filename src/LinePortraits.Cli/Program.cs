@@ -150,6 +150,10 @@ if (importance.Protect is { } pr && pr.Data.Any(v => v > 0.5f))
 
 foreach (var l in drawing.Layers)
     Console.WriteLine($"  {l.Ink.Name,-8} points {l.Points.Count,8:N0}  length {l.LengthPx,10:N0}px  completion {l.Completion:P0}  face share {l.FaceShare:P0} (target {l.FaceBudget:P0})");
+var tone = ToneScore.Measure(ToneScore.DrawingDarkness(drawing),
+    ToneScore.PhotoDarkness(PortraitGenerator.Prepare(img.Source, importance, settings)),
+    importance.Regions ?? ToneScore.DefaultRegions(img.Width, img.Height));
+Console.WriteLine($"Tone error {tone.Score:F1} (0 = matches the photo)");
 var plotTime = PlotSimulator.Time(drawing);
 Console.WriteLine($"Plot time ≈ {PlotTiming.Duration(plotTime.TotalSeconds)} at {settings.PenDownSpeed:0}% speed ({plotTime.DrawMm / 1000:0} m of line" + (plotTime.PenChanges > 0 ? $", plus {plotTime.PenChanges} pen changes)" : ")"));
 if (PlotterSpec.Find(settings.Plotter).Check(settings, drawing.Width, drawing.Height) is { } fit) Console.WriteLine("Warning: " + fit);

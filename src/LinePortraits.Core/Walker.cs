@@ -209,6 +209,7 @@ public sealed class Walker
         // was sent to it and pushed back again and again, a starburst of arcs along the edge.
         double margin = Math.Min(0.02 * L, 3 * s.PenRadius);
         double probeR = Math.Max(3 * s.BaseStep, 4 * s.PenRadius);
+        double longS = _form is null ? 0 : Math.Clamp(s.LongStrokes, 0, 1);
 
         var points = new List<Vector2>(1 << 16);
         double len = 0, faceLen = 0;
@@ -245,7 +246,7 @@ public sealed class Walker
             lost = d < 0.04f ? lost + 1 : 0;
             if (target is null && lost > 3 && escapeLeft <= 0)
             {
-                target = ChooseTarget(new Vector2((float)px, (float)py), len, faceLen, strength, s);
+                target = ChooseTarget(new Vector2((float)px, (float)py), len, faceLen, strength, s, heading, longS);
                 if (target is null) { if (++fails > 6) break; }
                 else
                 {
@@ -288,7 +289,7 @@ public sealed class Walker
             {
                 // Not in small dark features (pupils, nostrils, mouth corners): there the line must stay
                 // contained, and long strokes would carry their darkness out into a blob.
-                ff = Math.Clamp(s.FormFlow, 0, 1) * (1 - hf) * (1 - Math.Clamp(w * d * 3, 0, 1));
+                ff = Math.Clamp(s.FormFlow, 0, 1) * (1 - hf) * (1 - Math.Clamp(w * d * Lerp(3, 1.5, longS), 0, 1));
                 if (ff > 0.01)
                 {
                     formDir = _form.Angle.At(px, py);
@@ -300,6 +301,8 @@ public sealed class Walker
                     // Take back most of this step's random turn: on the form the line is calm.
                     angVel -= _lastNoise * Lerp(0, 0.9, ff);
                     angVel *= Lerp(1, Lerp(1.2, 0.2, along * along), ff);
+                    // Long strokes: little curl even across the form; the pull below brings the line round.
+                    angVel *= Lerp(1, 0.4, longS * ff);
                 }
             }
 
@@ -326,7 +329,7 @@ public sealed class Walker
             if (dsum > 1e-4)
             {
                 // In hair, darkness across the strands pulls less, so the line keeps to the strand.
-                double amt = Math.Min(0.5, s.Attraction * (1 + 1.5 * w) * (dsum / 7) * 2) * Lerp(1, 0.15, hf) * Lerp(1, 0.5, ff);
+                double amt = Math.Min(0.5, s.Attraction * (1 + 1.5 * w) * (dsum / 7) * 2) * Lerp(1, 0.15, hf) * Lerp(1, Lerp(0.5, 0.3, longS), ff);
                 heading = TurnToward(heading, Math.Atan2(gys, gxs), amt);
             }
 
@@ -351,8 +354,15 @@ public sealed class Walker
             }
 
             // ---- Form: a gentle pull onto the form direction once roughly along it.
-            if (ff > 0.01 && Math.Abs(AngleDiff(formDir, heading)) < Math.PI / 4)
-                heading = TurnToward(heading, formDir, 0.15 * ff * formClarity);
+            // With Long strokes the pull is firmer and works from any angle, so the line keeps to its stroke.
+            if (ff > 0.01 && (longS > 0 || Math.Abs(AngleDiff(formDir, heading)) < Math.PI / 4))
+            {
+                double hold = Math.Abs(AngleDiff(formDir, heading)) < Math.PI / 4 ? Lerp(0.15, 0.45, longS) : 0.3 * longS;
+                // Hold less where the paper has all the ink it needs: strokes that keep to the form there pile
+                // into the same groove (a dark streak) instead of lying side by side.
+                hold *= Lerp(1, Math.Clamp(d / 0.15, 0.15, 1), longS);
+                heading = TurnToward(heading, formDir, hold * ff * formClarity);
+            }
 
             // ---- Travel through darkness: on the way to a target, bend towards this pen's darkness
             // (inked already or not) and away from pale paper, where a crossing adds ink the photo
@@ -671,7 +681,8 @@ public sealed class Walker
     /// Pick the next area to visit from the coarse demand grid: un-inked darkness, weighted by importance
     /// and the face/background path budget, discounted by distance. Sampled (not argmax) for variety.
     /// </summary>
-    Vector2? ChooseTarget(Vector2 from, double len, double faceLen, double strength, WalkerSettings s)
+    Vector2? ChooseTarget(Vector2 from, double len, double faceLen, double strength, WalkerSettings s,
+        double heading = 0, double carryOn = 0)
     {
         double L = Math.Max(_w, _h);
         double faceFrac = len > 0 ? faceLen / len : 0;
@@ -703,6 +714,12 @@ public sealed class Walker
                 }
                 double dist = Math.Sqrt((x - from.X) * (x - from.X) + (y - from.Y) * (y - from.Y));
                 score /= 1 + Math.Pow(dist / (0.07 * L), 2);
+                // Long strokes: carry on the way the line is going rather than double back.
+                if (carryOn > 0 && dist > 1)
+                {
+                    double ahead = Math.Max(0, ((x - from.X) * Math.Cos(heading) + (y - from.Y) * Math.Sin(heading)) / dist);
+                    score *= Lerp(1, 0.2 + 1.8 * ahead * ahead, carryOn);
+                }
                 // Leftover scraps that keep drawing the line back are worth less each time: every
                 // return trip crosses whatever lies in between.
                 score /= 1 + RevisitPenalty * _cellVisits[c] * _cellVisits[c];

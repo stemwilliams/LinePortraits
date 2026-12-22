@@ -72,6 +72,10 @@ public static class Parameters
             "Outside the hair, how strongly the line follows the form of the face and body (along the cheek, round the nose, down the neck) in long, overlapping strokes, instead of round loops. Small dark features (pupils, nostrils) keep their tight loops. Shows most with a fine pen (0.1–0.2 mm) and a larger working size.",
             "Round loops everywhere: a scribbled texture that ignores the form.",
             "Long strokes that wrap round the face, like a hatched drawing; the shape of cheeks and smile lines shows more."),
+        new("Walk", nameof(WalkerSettings.LongStrokes), "Long strokes", 0, 1,
+            "How far Form flow favours long, unbroken strokes: the line holds to the form more firmly, turns aside less for nearby darkness, and carries on the way it is going when it needs a new area. Has no effect when Form flow is 0.",
+            "Shorter strokes with more curls and turns: a livelier, more scribbled texture.",
+            "Long, sweeping strokes that flow across the face and clothes. Near 1, strokes gather along folds and creases, which exaggerates them and can cost some likeness."),
 
         // ---- Tone
         new("Tone", nameof(WalkerSettings.BackgroundKeep), "Background", 0, 1,
