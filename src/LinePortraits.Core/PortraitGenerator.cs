@@ -53,6 +53,8 @@ public static class PortraitGenerator
     {
         int seed = Seed.FromText(seedText);
         image = Prepare(image, importance, settings);
+        var photo = image;
+        image = FeaturePass.Sharpen(image, importance, settings.FeatureDetail);
         var lum = image.Luminance().Blur(1.0);
         var (gx, gy) = Gradients.Sobel(lum);
         var separations = Separation.Separate(image, settings);
@@ -71,6 +73,8 @@ public static class PortraitGenerator
             var walker = new Walker(amount, importance, gx, gy, layerSettings, layerSeed, flow, form);
             int li = i;
             var p = progress is null ? null : new SyncProgress(f => progress.Report((li, separations.Count, f)));
+            // The darkest pen comes last and finishes the features.
+            if (i == separations.Count - 1) walker.FinishFeaturesFrom = photo.Luminance();
             layers.Add(walker.Run(ink, layerSeed, p, ct));
         }
 

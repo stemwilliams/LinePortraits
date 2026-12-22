@@ -78,6 +78,13 @@ public sealed class WalkerSettings
     /// </summary>
     public double LongStrokes { get; set; } = 0.5;
 
+    /// <summary>
+    /// 0..1: how clearly the eyes, nostrils and mouth are picked out: more contrast around them, and a last
+    /// pass over the dark lines the photo has there. Settings files and logs saved before this setting
+    /// existed load with 0.
+    /// </summary>
+    public double FeatureDetail { get; set; } = 0.6;
+
     /// <summary>Face finder model id ("yunet", "haar") or "auto" for the best installed.</summary>
     public string FaceFinder { get; set; } = "auto";
     /// <summary>Face parsing model id ("resnet34", "resnet18"), "auto" for the best installed, or "off".</summary>
@@ -128,6 +135,8 @@ public sealed class WalkerSettings
             s.FormFlow = 0;
         if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(LongStrokes), out _))
             s.LongStrokes = 0;
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(FeatureDetail), out _))
+            s.FeatureDetail = 0;
         return s;
     }
     public static JsonSerializerOptions JsonOptions => Json;

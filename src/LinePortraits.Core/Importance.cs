@@ -15,6 +15,10 @@ public sealed class ImportanceMap
     public FlowField? Flow { get; init; }
     /// <summary>Regions (pupils, lids, face, hair…) used to score a drawing's tone; null = a plain grid.</summary>
     public IReadOnlyList<ToneRegion>? Regions { get; init; }
+    /// <summary>0..1: the eyes, nostrils and mouth, for the Feature detail pass (brows about 0.3: sharpened, not traced). Null = no face.</summary>
+    public Raster? Features { get; init; }
+    /// <summary>Width of an eye in px: the scale of the features.</summary>
+    public double EyeWidth { get; init; }
     /// <summary>0..1 matte: 1 = the person, 0 = background (from portrait matting). Null = no matte.</summary>
     public Raster? Foreground { get; set; }
     /// <summary>The models that made this map, e.g. "YuNet, LBF 68-point, BiSeNet ResNet34", for the plot log.</summary>

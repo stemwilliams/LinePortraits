@@ -34,7 +34,7 @@ public static class ProofBooklet
         nameof(WalkerSettings.TurnNoise), nameof(WalkerSettings.Momentum), nameof(WalkerSettings.LightDamping),
         nameof(WalkerSettings.FormFlow), nameof(WalkerSettings.LongStrokes), nameof(WalkerSettings.BaseStep), nameof(WalkerSettings.LightStepMultiplier), nameof(WalkerSettings.Attraction),
         nameof(WalkerSettings.Containment), nameof(WalkerSettings.PenRadius),
-        nameof(WalkerSettings.ImportanceStrength), nameof(WalkerSettings.EdgeFollow),
+        nameof(WalkerSettings.ImportanceStrength), nameof(WalkerSettings.FeatureDetail), nameof(WalkerSettings.EdgeFollow),
         nameof(WalkerSettings.CatchlightMm), nameof(WalkerSettings.HairFlow),
         nameof(WalkerSettings.BlackGeneration), nameof(WalkerSettings.LayerVariation),
         nameof(WalkerSettings.BackgroundKeep),

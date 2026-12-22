@@ -218,6 +218,24 @@ public static class FaceImportance
         Cv2.MinMaxLoc(importance, out _, out double maxVal);
         if (maxVal > 0.2) importance.ConvertTo(importance, MatType.CV_32FC1, 1.0 / maxVal);
 
+        // The features to pick out (Feature detail): eyes with their lids, the base of the nose, the mouth;
+        // brows at a low weight, as their hairs shouldn't be traced as single lines.
+        using var features = new Mat(H, W, MatType.CV_32FC1, Scalar.All(0));
+        void Feature(double weight, Action<Mat> draw)
+        {
+            using var m = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+            draw(m);
+            Cv2.GaussianBlur(m, m, new Size(0, 0), Math.Max(1, eyeWidth * 0.08));
+            using var f = new Mat();
+            m.ConvertTo(f, MatType.CV_32FC1, weight / 255.0);
+            Cv2.Max(features, f, features);
+        }
+        int Thick(double eyes) => Math.Max(2, (int)Math.Round(eyeWidth * eyes));
+        Feature(1, m => { Cv2.FillPoly(m, new[] { eyeL, eyeR }, white); Cv2.Polylines(m, new[] { eyeL, eyeR }, true, white, Thick(0.5)); });
+        Feature(1, m => { Cv2.FillPoly(m, new[] { mouthOut }, white); Cv2.Polylines(m, new[] { mouthOut }, true, white, Thick(0.35)); });
+        Feature(1, m => Cv2.Polylines(m, new[] { Pts(31, 35) }, false, white, Thick(0.5)));
+        Feature(0.3, m => Cv2.Polylines(m, new[] { browL, browR }, false, white, Thick(0.5)));
+
         // Catchlights stay un-inked. The walker also steers its line around them.
         using var protect = Catchlights(grey, [eyeL, eyeR], eyeWidth);
         using var protectF = new Mat();
@@ -252,6 +270,7 @@ public static class FaceImportance
             parts is null ? "face-landmarks" : "face-parts")
         {
             Hair = hair, Flow = flow,
+            Features = new Raster(W, H, MatBytes.GetFloats(features)), EyeWidth = eyeWidth,
             Regions = ToneRegions(W, H, p, eyeWidth, oval, parts),
         };
     }

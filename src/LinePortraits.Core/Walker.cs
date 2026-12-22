@@ -73,6 +73,10 @@ public sealed class Walker
     readonly FlowField? _form;
     double _lastNoise;
 
+    /// <summary>Set for the pen that ends by going over the dark lines of the eyes, nostrils and mouth (see <see cref="FeaturePass"/>).</summary>
+    public Raster? FinishFeaturesFrom { get; set; }
+    readonly ImportanceMap _map;
+
     /// <summary>How many times each target cell has been chosen: repeat trips to the same scraps cost more.</summary>
     readonly int[] _cellVisits;
     /// <summary>A pixel with less darkness than this, for this pen, is pale paper: any line there is unwanted ink.</summary>
@@ -121,6 +125,7 @@ public sealed class Walker
         FlowField? flow = null, FlowField? form = null)
     {
         _s = settings;
+        _map = importance;
         if (settings.FormFlow > 0) _form = form;
         if (flow is not null && importance.Hair is not null && settings.HairFlow > 0)
         {
@@ -152,6 +157,14 @@ public sealed class Walker
             // Keep clear by half the pen width, and make the spot at least CatchlightMm across so it reads.
             double grow = Math.Max(settings.PenWidthMm / layout.MmPerPx / 2 + 0.75,
                                    settings.CatchlightMm / 2 / layout.MmPerPx + settings.PenWidthMm / layout.MmPerPx / 2);
+            if (settings.FeatureDetail > 0 && importance.EyeWidth > 0)
+            {
+                // Catchlight size is the least size of the finished spot: only a smaller spot is grown to it. (Without
+                // Feature detail the growth is added to the spot found, which can blot out a small or narrow eye.)
+                double clear = settings.PenWidthMm / layout.MmPerPx / 2 + 0.75;
+                double spot = Math.Sqrt(prot.Data.Count(v => v > 0.5f) / 2.0 / Math.PI);
+                grow = Math.Min(grow, Math.Max(clear, clear + Math.Min(settings.CatchlightMm / 2 / layout.MmPerPx, 0.09 * importance.EyeWidth) - spot));
+            }
             int g = (int)Math.Ceiling(grow);
             _noGo = new bool[_w * _h];
             for (int y = 0; y < _h; y++)
@@ -538,6 +551,12 @@ public sealed class Walker
                 orbit.Reset();
             }
         }
+
+        if (FinishFeaturesFrom is { } photo)
+            len += FeaturePass.Trace(points, photo, _map, _dark,
+                (x, y) => x < 1 || y < 1 || x >= _w - 1 || y >= _h - 1
+                    || (_noGo is not null && _noGo[(int)y * _w + (int)x]) || (_part is not null && PartAt(x, y) == 0),
+                s.FeatureDetail, _rng);
 
         progress?.Report(1);
         return new InkLayer
