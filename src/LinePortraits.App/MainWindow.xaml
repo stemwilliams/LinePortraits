@@ -1,4 +1,4 @@
-﻿<Window x:Class="LinePortraits.App.MainWindow"
+<Window x:Class="LinePortraits.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Line Portraits" Height="900" Width="1400" MinWidth="980" MinHeight="620" Icon="Assets/app.ico"
@@ -55,6 +55,7 @@
                             <ContextMenu FontFamily="Segoe UI" FontSize="13">
                                 <MenuItem x:Name="BookletButton" Header="Proof booklet…" Click="Booklet_Click"
                                           ToolTip="Draws the photo with each style setting varied in turn (everything else as now) and collects the drawings into a booklet: a PDF to print, or an HTML page to browse on screen. A few minutes."/>
+                                <MenuItem Header="Save movie…" Click="Movie_Click" ToolTip="An MP4 of the drawing being plotted: 30, 15 or 60 seconds, chosen as the file type."/>
                                 <MenuItem Header="Save preview PNG…" Click="SavePng_Click"/>
                                 <Separator/>
                                 <MenuItem Header="Load settings…" Click="LoadSettings_Click" ToolTip="A settings file, or the .json log of an earlier plot."/>
@@ -139,6 +140,8 @@
                     <Button x:Name="PlayButton" Content="▶ Simulate plot" Click="Play_Click" Width="132" Padding="0"
                             ToolTip="Draws the line the way the AxiDraw will: in plotting order, pen by pen, at the plotter's speed (speeded up by the slider), slowing for curves. The red ring is the pen; hollow when lifted."/>
                     <Button x:Name="FinishButton" Style="{StaticResource QuietButton}" Content="Skip to end" Click="Finish_Click" Visibility="Collapsed" Margin="4,0,0,0"/>
+                    <Button x:Name="MovieButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE714;" Click="Movie_Click" Margin="6,0,-4,0"
+                            ToolTip="Save movie: an MP4 of the drawing being plotted, to share" AutomationProperties.Name="Save movie"/>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Style="{StaticResource Note}" Text="Speed" VerticalAlignment="Center" Margin="12,0,8,0"/>
                         <Slider x:Name="SpeedSlider" Width="120" Minimum="0" Maximum="3.5" Value="1.5" ValueChanged="SpeedSlider_ValueChanged"

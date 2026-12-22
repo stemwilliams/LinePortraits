@@ -22,6 +22,8 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
           --booklet file        write a proof booklet instead: file.pdf (print) or file.html (screen)
           --steps 3|5           values per setting in the booklet (default 5)
           --params a,b          only these settings in the booklet (e.g. TurnNoise,Momentum)
+          --movie file.mp4      also save a movie of the drawing being plotted
+          --seconds n           length of the movie (default 30)
           --finder X            face finder: auto (default, best installed) | yunet | haar
           --parsing X           face parsing: auto (default) | resnet34 | resnet18 | off
           --models              list the face and background models, best first, and exit
@@ -41,6 +43,8 @@ bool estimate = false;
 string? booklet = null;
 int steps = 5;
 string[]? bookletParams = null;
+string? movie = null;
+double movieSeconds = 30;
 var settings = new WalkerSettings();
 
 for (int i = 1; i < args.Length; i++)
@@ -59,6 +63,8 @@ for (int i = 1; i < args.Length; i++)
         case "--estimate": estimate = true; break;
         case "--booklet": booklet = Next(); break;
         case "--steps": steps = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+        case "--movie": movie = Next(); break;
+        case "--seconds": movieSeconds = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--finder": settings.FaceFinder = Next(); break;
         case "--parsing": settings.FaceParsing = Next(); break;
         case "--models": PrintModels(); return 0;
@@ -168,6 +174,12 @@ var buf = new byte[r.Width * r.Height * 4];
 r.CopyToBgra(buf);
 Overlays.SaveBgra(buf, r.Width, r.Height, outBase + ".png");
 Console.WriteLine($"Wrote {outBase}.svg/.png/.json in {sw.Elapsed.TotalSeconds:F1}s");
+if (movie is not null)
+{
+    sw.Restart();
+    PlotMovie.Write(drawing, movie, movieSeconds, new MovieProgress(f => Console.Write($"\rMovie {f:P0}   ")));
+    Console.WriteLine($"\rWrote {movie} ({new FileInfo(movie).Length / 1e6:F1} MB) in {sw.Elapsed.TotalSeconds:F1}s");
+}
 return 0;
 
 static void PrintModels()
@@ -178,6 +190,11 @@ static void PrintModels()
         foreach (var m in FaceModels.Ranked(kind))
             Console.WriteLine($"  {m.Rank}. {m.Name,-18} {m.Id,-9} {(m.Installed ? "installed" : "not installed"),-14} {m.Size,7}  {m.Strengths}");
     }
+}
+
+sealed class MovieProgress(Action<double> a) : IProgress<double>
+{
+    public void Report(double value) => a(value);
 }
 
 sealed class EstimateProgress(Action<(int done, int total, string stage)> a) : IProgress<(int done, int total, string stage)>

@@ -102,6 +102,8 @@ Settings files and plot logs saved earlier keep their own pen and sizes, and loa
 
 With the optional matting model installed (see `models/README.md`), the **Background** setting (under Tone) fades the photo's background towards white paper before drawing: 1 draws it as photographed, 0 removes it, and values in between leave a lighter trace. It follows the matte's soft edge, so wispy hair fades out rather than being cut. The Photo view shows the photo as it will be drawn, the tone error and *Estimate tone settings* compare the drawing against that, and the proof booklet gives it a page.
 
+At 0 the person's outline is also a wall: the line turns back inside it or slides along it, so no loops or trips stray onto the empty paper. The one exception is a photo with two people who don't touch, where the line has to cross between them.
+
 It matters most for dark or busy backgrounds. On a test image (the young man's photo placed on a dark, mottled backdrop), removing the background cut the line from 111 m to 40 m and the plot from 41 to 15 minutes. On the three studio test photos, whose backgrounds are already pale, it changes little. The default is 1, so settings files and plot logs from before reproduce the same drawings.
 
 ## Choosing face models
@@ -120,6 +122,10 @@ In the **Face** section, under **Importance map**, **Face models** lists the mod
 **Simulate plot** draws the line as the AxiDraw will: pen by pen, in plotting order, at the plotter's speed (sped up ×1 to ×3000 with the slider), with a ring showing the pen (filled when down, hollow when travelling). In CMYK it pauses at each pen change. Beside the button is the estimated plot time (hover over it for each pen).
 
 The timing uses a motion model like a plotter's planner: the pen slows for each curve (junction deviation 0.05 mm), accelerates and brakes at the set rate, and never exceeds the set speed. Top speed and acceleration follow the AxiDraw software's defaults (about 220 mm/s in its default fine-resolution mode, 40 in/s² at 100%). It is an estimate, not a measurement: likely within 20–30%. On the test photo, an A4 plot with a 2 cm border at 25% speed takes about 31 min in mono (88 m of line) and 1 h 14 min in CMYK (209 m, plus three pen changes). The command line prints the same estimate.
+
+### Movie
+
+**Save movie…** (the camera button beside the speed slider, or the ⋯ menu; `--movie file.mp4 --seconds 30` on the command line) saves the simulation as an MP4 to share: 30, 15 or 60 seconds, chosen as the file type. The sheet of paper fills the frame (1080 pixels on its short side, 30 frames a second). It starts slowly enough to follow the pen, marked with a ring, then speeds up over the first quarter; the ring fades once the pen is too fast to follow. It pauses briefly at each pen change and ends on the finished drawing. There is no sound. It uses the H.264 encoder built into Windows.
 
 ## Proof booklet
 

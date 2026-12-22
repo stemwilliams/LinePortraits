@@ -909,6 +909,61 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---- Movie -------------------------------------------------------------------------
+    static readonly int[] MovieLengths = [30, 15, 60];
+
+    async void Movie_Click(object sender, RoutedEventArgs e)
+    {
+        if (_drawing is null || _photoPath is null) { StatusText.Text = "Open a photo first."; return; }
+        var dlg = new SaveFileDialog
+        {
+            Title = "Save movie (choose its length under “Save as type”)",
+            Filter = string.Join("|", MovieLengths.Select(s => $"{s}-second movie (*.mp4)|*.mp4")),
+            FileName = $"{Path.GetFileNameWithoutExtension(_photoPath)}_{Sanitise(SeedBox.Text)}_{_drawing.Settings.Mode.ToString().ToLowerInvariant()}_plot",
+        };
+        if (dlg.ShowDialog(this) == true) await MakeMovieAsync(dlg.FileName, MovieLengths[Math.Clamp(dlg.FilterIndex - 1, 0, MovieLengths.Length - 1)]);
+    }
+
+    /// <summary>Save a movie of the current drawing being plotted, then open it.</summary>
+    async Task MakeMovieAsync(string outPath, double seconds, bool open = true)
+    {
+        // The timed copy has the latest plotter speed; the line is the same.
+        if ((_timedDrawing?.Layers == _drawing?.Layers ? _timedDrawing : _drawing) is not { } drawing) return;
+        _debounce.Stop();
+        _cts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        StopReplay();
+        CancelButton.IsEnabled = true;
+        MovieButton.IsEnabled = false;
+        Progress.Value = 0;
+        StatusText.Text = "Making the movie…";
+        var progress = new Progress<double>(f =>
+        {
+            if (cts.IsCancellationRequested || !CancelButton.IsEnabled) return;
+            Progress.Value = f;
+            StatusText.Text = $"Making the movie… {f:P0}";
+        });
+
+        await _gate.WaitAsync();
+        try
+        {
+            await Task.Run(() => PlotMovie.Write(drawing, outPath, seconds, progress, cts.Token), cts.Token);
+            if (_cts == cts) CancelButton.IsEnabled = false;
+            StatusText.Text = $"Movie saved: {Path.GetFileName(outPath)} ({new FileInfo(outPath).Length / 1e6:F0} MB).";
+            if (open) try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(outPath) { UseShellExecute = true }); }
+            catch { /* no player: the file is still written */ }
+        }
+        catch (OperationCanceledException) { StatusText.Text = "Movie cancelled."; }
+        catch (Exception ex) { StatusText.Text = "Movie failed: " + ex.Message; }
+        finally
+        {
+            _gate.Release();
+            MovieButton.IsEnabled = true;
+            if (_cts == cts) CancelButton.IsEnabled = false;
+        }
+    }
+
     async void UndoEstimate_Click(object sender, RoutedEventArgs e)
     {
         if (_beforeEstimate is null) return;

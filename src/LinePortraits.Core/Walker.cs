@@ -53,6 +53,15 @@ public sealed class Walker
     /// <summary>Catchlights grown by half the pen width: the line itself may not enter.</summary>
     readonly bool[]? _noGo;
     public int ProtectedPixels { get; }
+    /// <summary>
+    /// With the background removed: which separate part of the subject each pixel belongs to, 0 = outside.
+    /// The outline is a wall, crossed only to reach another part (a second person). Null when the background is drawn.
+    /// </summary>
+    readonly int[]? _part;
+    /// <summary>Matte level that counts as the subject: low enough to keep wisps of hair.</summary>
+    const float OutlineLevel = 0.25f;
+    /// <summary>Parts smaller than this share of the picture are specks in the matte, and aren't drawn.</summary>
+    const double SpeckShare = 0.002;
     readonly List<Vector2> _catchlights = [];
     /// <summary>Squared radius around a catchlight where edge following is off (its edge would make the line orbit it).</summary>
     readonly double _quietR2;
@@ -164,6 +173,13 @@ public sealed class Walker
                 }
             if (ProtectedPixels == 0) _noGo = null;
             _quietR2 = Math.Pow(grow + 4 * settings.PenRadius, 2);
+        }
+
+        if (settings.BackgroundKeep < 0.02 && importance.Foreground is { } fg && fg.Width == _w && fg.Height == _h)
+        {
+            _part = Parts(fg);
+            // Darkness beyond the wall is out of reach, so it mustn't attract the line.
+            for (int i = 0; i < _dark.Length; i++) if (_part[i] == 0) _dark[i] = 0;
         }
 
         _cw = (_w + Cell - 1) / Cell; _ch = (_h + Cell - 1) / Cell;
@@ -474,6 +490,21 @@ public sealed class Walker
                 target = null; // whatever we were heading for is behind a catchlight: choose again
             }
 
+            // Outline, with the background removed: turn back inside, or slide along it on the way to a target.
+            if (_part is not null && PartAt(px, py) is var here and > 0
+                && (target is not { } goal || PartAt(goal.X, goal.Y) == here) && Leaves(px, py, heading, stepLen, here))
+            {
+                double sign = angVel >= 0 ? 1 : -1;
+                bool found = false;
+                for (int k = 1; k <= 20 && !found; k++)
+                {
+                    double a = heading + sign * (k % 2 == 1 ? 1 : -1) * ((k + 1) / 2) * 0.3;
+                    if (!Leaves(px, py, a, stepLen, here) && (_noGo is null || !Blocked(px, py, a, stepLen))) { heading = a; found = true; }
+                }
+                if (!found) heading += Math.PI;
+                angVel = 0;
+            }
+
             double nx = px + stepLen * Math.Cos(heading);
             double ny = py + stepLen * Math.Sin(heading);
             // Bounce off the edge instead of sliding along it.
@@ -616,6 +647,48 @@ public sealed class Walker
                 sr += Math.Sqrt((_x[j] - sx) * (_x[j] - sx) + (_y[j] - sy) * (_y[j] - sy));
             }
             return (new Vector2((float)sx, (float)sy), sr / _lapStart);
+        }
+    }
+
+    int PartAt(double x, double y) => _part![Math.Clamp((int)y, 0, _h - 1) * _w + Math.Clamp((int)x, 0, _w - 1)];
+
+    /// <summary>Would this step cross the outline of the part it is in? (The paper edge has its own rule.)</summary>
+    bool Leaves(double x, double y, double heading, double len, int part)
+    {
+        double cx = Math.Cos(heading), cy = Math.Sin(heading);
+        int n = Math.Max(1, (int)Math.Ceiling(len / 0.5));
+        for (int k = 1; k <= n; k++)
+            if (PartAt(x + cx * len * k / n, y + cy * len * k / n) != part) return true;
+        return false;
+    }
+
+    /// <summary>Number the connected parts of the subject from 1, leaving out specks.</summary>
+    static int[] Parts(Raster fg)
+    {
+        int w = fg.Width, h = fg.Height, next = 0;
+        var part = new int[w * h];
+        var queue = new List<int>();
+        for (int start = 0; start < part.Length; start++)
+        {
+            if (part[start] != 0 || fg.Data[start] < OutlineLevel) continue;
+            queue.Clear(); queue.Add(start); part[start] = ++next;
+            for (int q = 0; q < queue.Count; q++)
+            {
+                int i = queue[q], x = i % w;
+                if (x > 0) Visit(i - 1);
+                if (x < w - 1) Visit(i + 1);
+                if (i >= w) Visit(i - w);
+                if (i < part.Length - w) Visit(i + w);
+            }
+            if (queue.Count < SpeckShare * part.Length) foreach (int i in queue) part[i] = -1; // seen, but a speck
+        }
+        for (int i = 0; i < part.Length; i++) if (part[i] < 0) part[i] = 0;
+        return part;
+
+        void Visit(int i)
+        {
+            if (part[i] != 0 || fg.Data[i] < OutlineLevel) return;
+            part[i] = next; queue.Add(i);
         }
     }
 
