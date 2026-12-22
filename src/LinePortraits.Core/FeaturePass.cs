@@ -18,27 +18,15 @@ public static class FeaturePass
         var lum = img.Luminance();
         var around = lum.Blur(map.EyeWidth * 0.45);
         int n = lum.Data.Length;
-        var r = (float[])img.R.Data.Clone(); var g = (float[])img.G.Data.Clone(); var b = (float[])img.B.Data.Clone();
+        var change = new float[n];
         for (int i = 0; i < n; i++)
         {
-            float m = mask.Data[i];
+            float m = mask.Data[i], old = lum.Data[i];
             if (m <= 0.01f) continue;
-            float old = lum.Data[i];
-            float change = (float)(1.25 * amount) * m * (old - around.Data[i]);
-            if (change < 0) change *= Math.Min(1, old / 0.25f); // dark already: leave it its own shades
-            float now = Math.Clamp(old + change, 0.02f, 1f);
-            if (now <= old)
-            {
-                float k = now / Math.Max(old, 1e-3f);
-                r[i] *= k; g[i] *= k; b[i] *= k;
-            }
-            else
-            {
-                float k = (now - old) / Math.Max(1 - old, 1e-3f); // towards white
-                r[i] += (1 - r[i]) * k; g[i] += (1 - g[i]) * k; b[i] += (1 - b[i]) * k;
-            }
+            change[i] = (float)(1.25 * amount) * m * (old - around.Data[i]);
+            if (change[i] < 0) change[i] *= Math.Min(1, old / 0.25f); // dark already: leave it its own shades
         }
-        return new SourceImage(new Raster(img.Width, img.Height, r), new Raster(img.Width, img.Height, g), new Raster(img.Width, img.Height, b));
+        return ToneSeparation.Relight(img, lum, change);
     }
 
     sealed record Stroke(List<Vector2> Points, double Strength, int Feature);
@@ -47,13 +35,14 @@ public static class FeaturePass
     /// Continue <paramref name="line"/> over the photo's dark lines in the features; returns the length added (px).
     /// </summary>
     /// <param name="dark">This pen's darkness, for routing between strokes under cover of existing tone.</param>
+    /// <param name="followLines">Keep trips exactly on the existing tone or line they were routed along.</param>
     /// <param name="blocked">Places the line may not enter (catchlights, outside the outline).</param>
-    public static double Trace(List<Vector2> line, Raster luminance, ImportanceMap map, float[] dark, Func<double, double, bool> blocked, double amount, Rng rng)
+    public static double Trace(List<Vector2> line, Raster luminance, ImportanceMap map, float[] dark, Func<double, double, bool> blocked, double amount, Rng rng, bool followLines = false)
     {
         if (map.Features is not { } mask || amount <= 0 || line.Count == 0) return 0;
         var strokes = FindStrokes(luminance, mask, map.EyeWidth, blocked);
         if (strokes.Count == 0) return 0;
-        var router = new Router(luminance.Width, luminance.Height, dark, blocked);
+        var router = new Router(luminance.Width, luminance.Height, dark, blocked, followLines);
 
         double added = 0;
         int feature = 0;
@@ -223,9 +212,11 @@ public static class FeaturePass
         readonly int _w, _h;
         readonly float[] _cost;
         readonly Func<double, double, bool> _blocked;
+        readonly bool _followLines;
 
-        public Router(int width, int height, float[] dark, Func<double, double, bool> blocked)
+        public Router(int width, int height, float[] dark, Func<double, double, bool> blocked, bool followLines)
         {
+            _followLines = followLines;
             _blocked = blocked;
             _w = (width + Grid - 1) / Grid; _h = (height + Grid - 1) / Grid;
             _cost = new float[_w * _h];
@@ -234,7 +225,7 @@ public static class FeaturePass
                 {
                     int px = Math.Min(x * Grid + 1, width - 1), py = Math.Min(y * Grid + 1, height - 1);
                     float d = dark[py * width + px];
-                    _cost[y * _w + x] = blocked(px, py) ? 500 : 1 + 7 * (1 - Math.Min(1, d / 0.45f));
+                    _cost[y * _w + x] = blocked(px, py) ? 500 : 1 + (followLines ? 20 : 7) * (1 - Math.Min(1, d / 0.45f));
                 }
         }
 
@@ -275,7 +266,8 @@ public static class FeaturePass
             for (int i = 1; i < smooth.Count - 1; i++)
             {
                 float u = i / (smooth.Count - 1f);
-                smooth[i] += bow * (MathF.Sin(MathF.PI * u) + ripple * MathF.Sin(2 * MathF.PI * u));
+                float loose = _followLines ? Math.Clamp((_cost[Cell(path[i])] - 1) / 20 * 2 - 1, 0, 1) : 1;
+                smooth[i] += loose * bow * (MathF.Sin(MathF.PI * u) + ripple * MathF.Sin(2 * MathF.PI * u));
             }
             for (int i = 0; i < smooth.Count; i++) if (_blocked(smooth[i].X, smooth[i].Y)) smooth[i] = path[i];
             return smooth.Skip(1).SkipLast(1).ToList();

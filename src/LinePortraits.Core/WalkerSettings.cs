@@ -50,6 +50,24 @@ public sealed class WalkerSettings
     /// </summary>
     public double BackgroundKeep { get; set; } = 1.0;
 
+    /// <summary>
+    /// 0..1: how far neighbouring areas of similar tone (jaw and neck, nose and cheek) are pulled apart before
+    /// drawing. Settings files and logs saved before this setting existed load with 0.
+    /// </summary>
+    public double ToneSeparation { get; set; } = 0.5;
+
+    /// <summary>
+    /// 0..1: how far the line goes out of its way to keep trips between areas under existing tone instead of over
+    /// bare paper. Settings files and logs saved before this setting existed load with 0.
+    /// </summary>
+    public double HideTrips { get; set; } = 0.8;
+
+    /// <summary>
+    /// 0..1: contrast in the line itself, open and sweeping in clothes and background, tight in the face.
+    /// Settings files and logs saved before this setting existed load with 0.
+    /// </summary>
+    public double LineVariety { get; set; } = 0.5;
+
     // ---- Importance map (face) -------------------------------------------------
     /// <summary>The legibility dial: 0 = pure scribble, 1 = crisp likeness.</summary>
     public double ImportanceStrength { get; set; } = 0.6;
@@ -137,6 +155,12 @@ public sealed class WalkerSettings
             s.LongStrokes = 0;
         if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(FeatureDetail), out _))
             s.FeatureDetail = 0;
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(ToneSeparation), out _))
+            s.ToneSeparation = 0;
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(HideTrips), out _))
+            s.HideTrips = 0;
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(LineVariety), out _))
+            s.LineVariety = 0;
         return s;
     }
     public static JsonSerializerOptions JsonOptions => Json;

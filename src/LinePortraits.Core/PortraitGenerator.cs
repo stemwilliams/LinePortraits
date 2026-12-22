@@ -54,6 +54,7 @@ public static class PortraitGenerator
         int seed = Seed.FromText(seedText);
         image = Prepare(image, importance, settings);
         var photo = image;
+        image = ToneSeparation.Apply(image, importance, settings.ToneSeparation);
         image = FeaturePass.Sharpen(image, importance, settings.FeatureDetail);
         var lum = image.Luminance().Blur(1.0);
         var (gx, gy) = Gradients.Sobel(lum);
@@ -64,25 +65,35 @@ public static class PortraitGenerator
             : null;
         var form = settings.FormFlow > 0 ? FlowField.Form(gx, gy) : null;
 
-        var layers = new List<InkLayer>();
-        for (int i = 0; i < separations.Count; i++)
+        // The pens don't depend on each other, so they are drawn side by side.
+        var layers = new InkLayer[separations.Count];
+        var done = new double[separations.Count];
+        Parallel.For(0, separations.Count, new ParallelOptions { CancellationToken = ct }, i =>
         {
             var (ink, amount) = separations[i];
             int layerSeed = Seed.Derive(seed, i);
             var layerSettings = settings.Mode == ColourMode.Cmyk ? Vary(settings, layerSeed) : settings;
             var walker = new Walker(amount, importance, gx, gy, layerSettings, layerSeed, flow, form);
-            int li = i;
-            var p = progress is null ? null : new SyncProgress(f => progress.Report((li, separations.Count, f)));
+            var p = progress is null ? null : new SyncProgress(f =>
+            {
+                lock (done)
+                {
+                    done[i] = Math.Clamp(f, 0, 1);
+                    double all = done.Sum();
+                    int whole = Math.Min((int)all, separations.Count - 1);
+                    progress.Report((whole, separations.Count, all - whole));
+                }
+            });
             // The darkest pen comes last and finishes the features.
             if (i == separations.Count - 1) walker.FinishFeaturesFrom = photo.Luminance();
-            layers.Add(walker.Run(ink, layerSeed, p, ct));
-        }
+            layers[i] = walker.Run(ink, layerSeed, p, ct);
+        });
 
         return new Drawing
         {
             Width = image.Width,
             Height = image.Height,
-            Layers = layers,
+            Layers = [.. layers],
             Settings = settings.Clone(),
             SeedText = seedText,
             Seed = seed,

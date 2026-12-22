@@ -14,6 +14,8 @@ public sealed class InkLayer
     /// <summary>The face budget this pen aimed for (setting capped by its darkness share in the face).</summary>
     public double FaceBudget { get; init; }
     public double LengthPx { get; init; }
+    /// <summary>Visible length of line over places on the person that should be bare paper for this pen (retraced line counts once).</summary>
+    public double BarePx { get; init; }
     public int Seed { get; init; }
 }
 
@@ -79,6 +81,12 @@ public sealed class Walker
 
     /// <summary>How many times each target cell has been chosen: repeat trips to the same scraps cost more.</summary>
     readonly int[] _cellVisits;
+    /// <summary>The way to the current target when it was planned to stay under cover (Hide trips); null = head straight there.</summary>
+    List<Vector2>? _way;
+    int _wayAt;
+    readonly double _hide;
+    /// <summary>Line variety: 1 = clothes and background (open, sweeping line), 0 = face and hair; null when it is off.</summary>
+    readonly Raster? _open;
     /// <summary>A pixel with less darkness than this, for this pen, is pale paper: any line there is unwanted ink.</summary>
     const float Pale = 0.04f;
     /// <summary>Pale length (px) of a trip at which its target's score is quartered.</summary>
@@ -126,6 +134,7 @@ public sealed class Walker
     {
         _s = settings;
         _map = importance;
+        _hide = Math.Clamp(settings.HideTrips, 0, 1);
         if (settings.FormFlow > 0) _form = form;
         if (flow is not null && importance.Hair is not null && settings.HairFlow > 0)
         {
@@ -135,6 +144,13 @@ public sealed class Walker
         _w = inkAmount.Width; _h = inkAmount.Height;
         _imp = importance.Weight;
         _hasImportance = importance.Source != "none" && settings.ImportanceStrength > 0;
+        if (settings.LineVariety > 0 && importance.EyeWidth > 0) // only with a face to contrast with
+        {
+            var open = new Raster(_w, _h);
+            for (int i = 0; i < open.Data.Length; i++)
+                open.Data[i] = Math.Clamp(1 - _imp.Data[i] / FaceThreshold, 0, 1) * (1 - (importance.Hair?.Data[i] ?? 0));
+            _open = open.Blur(importance.EyeWidth * 0.3); // change over gradually
+        }
         _gx = gx; _gy = gy;
         _rng = new Rng(seed);
         _inkPerPass = InkPerPass(settings, _w, _h);
@@ -251,10 +267,11 @@ public sealed class Walker
         points.Add(new Vector2((float)px, (float)py));
 
         Vector2? target = null;
-        int lost = 0, fails = 0, stepsOnTarget = 0, targetBudget = 0;
+        int lost = 0, fails = 0, stepsOnTarget = 0, targetBudget = 0, wayBlocked = 0;
         long step = 0;
         var orbit = new OrbitWatch(1.5 * s.PenRadius, 80 * s.PenRadius);
         double escapeLeft = 0, escapeDir = 0;
+        double strokeLeft = 0, strokeBend = 0, strokeDry = 0;
 
         while (len < maxLen && _remaining > s.CompletionThreshold * _initial)
         {
@@ -271,16 +288,27 @@ public sealed class Walker
             // Hair: how much this step behaves like a strand (0 outside hair).
             double hf = _hair is null ? 0 : _hair.Sample(px, py) * Math.Clamp(s.HairFlow, 0, 1);
 
+            // Line variety: how open the line is here, and how tight (face).
+            double loose = _open is null ? 0 : Math.Clamp(s.LineVariety, 0, 1) * _open.Sample(px, py);
+            double tight = _open is null ? 0 : Math.Clamp(s.LineVariety, 0, 1) * (1 - _open.Sample(px, py)) * (1 - hf);
+
             // ---- "Where next": when the neighbourhood is used up, head for remaining darkness.
-            lost = d < 0.04f ? lost + 1 : 0;
+            // An open stroke runs on over paper already inked for a while, rather than breaking off.
+            bool runOn = loose > 0.02 && strokeLeft > 0 && target is null && strokeDry < 14 * s.PenRadius * loose && _dark[(int)py * _w + (int)px] >= Pale;
+            lost = d < 0.04f && !runOn ? lost + 1 : 0;
             if (target is null && lost > 3 && escapeLeft <= 0)
             {
                 target = ChooseTarget(new Vector2((float)px, (float)py), len, faceLen, strength, s, heading, longS);
                 if (target is null) { if (++fails > 6) break; }
                 else
                 {
-                    fails = 0; stepsOnTarget = 0;
+                    fails = 0; stepsOnTarget = 0; wayBlocked = 0;
                     double dist = Vector2.Distance(target.Value, new Vector2((float)px, (float)py));
+                    if (_way is not null)
+                    {
+                        dist = 0;
+                        for (int i = 1; i < _way.Count; i++) dist += Vector2.Distance(_way[i - 1], _way[i]);
+                    }
                     targetBudget = 30 + (int)(3 * dist / Math.Max(0.1, s.BaseStep));
                 }
             }
@@ -297,6 +325,17 @@ public sealed class Walker
                     target = null;
                 }
             }
+
+            // On a planned way: aim a little ahead along it.
+            Vector2? next = null;
+            if (target is not null && _way is not null)
+            {
+                double look = Math.Max(2 * s.BaseStep, 3 * s.PenRadius);
+                while (_wayAt < _way.Count - 1 && Vector2.DistanceSquared(_way[_wayAt], new Vector2((float)px, (float)py)) < look * look) _wayAt++;
+                next = _way[_wayAt];
+            }
+
+            double before = heading;
 
             // ---- Momentum-smoothed turning noise: darker = more agitated.
             double sd = Math.Sqrt(Math.Min(1, d * 1.5));
@@ -336,10 +375,11 @@ public sealed class Walker
             }
 
             // Step: short in darkness and important areas, long in light areas.
-            double stepLen = s.BaseStep * Lerp(s.LightStepMultiplier, 0.6, Math.Sqrt(Math.Min(1, d * 1.5))) * Lerp(1, 0.35, w);
+            double stepLen = s.BaseStep * Lerp(s.LightStepMultiplier, 0.6, Math.Sqrt(Math.Min(1, d * 1.5))) * Lerp(1, 0.35, w)
+                * Lerp(1, 1.2, loose) * Lerp(1, 0.8, tight);
 
             // No circle tighter than the minimum radius.
-            double maxTurn = Math.Min(0.6, stepLen / (1.5 * s.PenRadius));
+            double maxTurn = Math.Min(0.6, stepLen / (1.5 * s.PenRadius * Lerp(1, 0.75, tight)));
             angVel = Math.Clamp(angVel, -maxTurn, maxTurn);
             // No repeated laps: once the line has curled about one full turn, reverse the curl (an S-bend).
             spin = spin * 0.97 + angVel;
@@ -379,7 +419,7 @@ public sealed class Walker
                     clarity *= Math.Max(0, 1 - off / (Math.PI / 3));
                 }
                 else if (Math.Abs(AngleDiff(strand, heading)) > Math.PI / 2) strand += Math.PI;
-                heading = TurnToward(heading, strand, Math.Min(0.9, 1.4 * hf * clarity) * (travelling ? 0.5 : 1));
+                heading = TurnToward(heading, strand, Math.Min(0.9, 1.4 * hf * clarity) * (travelling ? next is null ? 0.5 : 0.15 : 1));
             }
 
             // ---- Form: a gentle pull onto the form direction once roughly along it.
@@ -397,7 +437,7 @@ public sealed class Walker
             // (inked already or not) and away from pale paper, where a crossing adds ink the photo
             // doesn't have. A thin pale strip between two dark areas (an eyelid between brow and eye)
             // otherwise gets crossed on every trip between them.
-            if (travelling)
+            if (travelling && next is null)
             {
                 double tx = 0, ty = 0; int dark = 0;
                 for (int k = -3; k <= 3; k++)
@@ -464,11 +504,11 @@ public sealed class Walker
             }
 
             // ---- Target pull (sweeping runs through light areas).
-            if (target is { } tg)
-                heading = TurnToward(heading, Math.Atan2(tg.Y - py, tg.X - px), d < 0.04f ? 0.35 : 0.1);
+            if ((next ?? target) is { } tg)
+                heading = TurnToward(heading, Math.Atan2(tg.Y - py, tg.X - px), d < 0.04f ? next is null ? 0.35 : 0.5 : 0.1);
 
             // ---- Edge following in important areas: align with the edge tangent.
-            if (s.EdgeFollow > 0 && w > 0.05 && !NearCatchlight(px, py))
+            if (s.EdgeFollow > 0 && w > 0.05 && !(travelling && next is not null) && !NearCatchlight(px, py))
             {
                 double ex = _gx.Sample(px, py), ey = _gy.Sample(px, py);
                 double mag = Math.Sqrt(ex * ex + ey * ey);
@@ -478,6 +518,33 @@ public sealed class Walker
                     if (Math.Abs(AngleDiff(tang, heading)) > Math.PI / 2) tang += Math.PI;
                     heading = TurnToward(heading, tang, Math.Min(0.6, s.EdgeFollow * w * Math.Min(1, mag * 10)));
                 }
+            }
+
+            // ---- Line variety: in clothes and background, work in long strokes. Each keeps its own slight bend and
+            // ignores the steering above, until the next bit of it would leave the area; then the
+            // steering turns it back as usual. (Limiting how fast the line may turn instead makes it circle its target.)
+            if (loose > 0.02 && (d >= 0.04f || runOn) && escapeLeft <= 0)
+            {
+                strokeDry = d >= 0.04f ? 0 : strokeDry + stepLen;
+                if (strokeLeft <= 0)
+                {
+                    strokeDry = 0;
+                    strokeLeft = _rng.Range(30, 90) * s.PenRadius;
+                    strokeBend = (_rng.Next() < 0.5 ? -1 : 1) / (_rng.Range(25, 110) * s.PenRadius);
+                }
+                strokeLeft -= stepLen;
+                double sweep = before + strokeBend * stepLen;
+                if (formClarity > 0) sweep = TurnToward(sweep, formDir, 0.2 * formClarity); // lies along the form, beside its neighbours
+                double reach = stepLen + 2 * s.PenRadius;
+                double ax = px + reach * Math.Cos(sweep), ay = py + reach * Math.Sin(sweep);
+                float floor = Math.Max(Pale, LighterRatio * _dark[(int)py * _w + (int)px]);
+                if (ax >= margin && ay >= margin && ax < _w - margin && ay < _h - margin
+                    && _dark[(int)ay * _w + (int)ax] >= floor)
+                {
+                    heading = TurnToward(heading, sweep, 1 - (1 - loose) * (1 - loose));
+                    angVel *= 1 - loose;
+                }
+                else strokeLeft = 0;
             }
 
             // ---- Thrown clear of an orbit: nothing else steers until the line is well away from it.
@@ -500,7 +567,9 @@ public sealed class Walker
                 }
                 if (!found) heading += Math.PI;
                 angVel = 0;
-                target = null; // whatever we were heading for is behind a catchlight: choose again
+                // Whatever we were heading for is behind a catchlight: choose again. A planned way leads round it, so
+                // keep to that unless it stays blocked (planning afresh at every step is slow and gets nowhere new).
+                if (next is null || ++wayBlocked > 12) { if (next is { } && target is { } stuck) LeaveAlone(stuck, 0); target = null; }
             }
 
             // Outline, with the background removed: turn back inside, or slide along it on the way to a target.
@@ -529,7 +598,8 @@ public sealed class Walker
             // here, so pale skin in the face (an eyelid) isn't over-inked; a flat face discount drew
             // the area around the eyes ~1.4x darker than the photo.
             float darkHere = _dark[(int)py * _w + (int)px];
-            Deposit(px, py, nx, ny, _inkPerPass * Lerp(1, DarkFeatureDiscount, w * darkHere), s.PenRadius);
+            Deposit(px, py, nx, ny, _inkPerPass * Lerp(1, DarkFeatureDiscount, w * darkHere)
+                * Lerp(1, 1.8, loose), s.PenRadius); // open areas: each stroke counts for more, so they lie further apart
 
             double seg = Math.Sqrt((nx - px) * (nx - px) + (ny - py) * (ny - py));
             len += seg;
@@ -553,10 +623,23 @@ public sealed class Walker
         }
 
         if (FinishFeaturesFrom is { } photo)
-            len += FeaturePass.Trace(points, photo, _map, _dark,
+            len += FeaturePass.Trace(points, photo, _map, _hide > 0 ? Cover() : _dark,
                 (x, y) => x < 1 || y < 1 || x >= _w - 1 || y >= _h - 1
                     || (_noGo is not null && _noGo[(int)y * _w + (int)x]) || (_part is not null && PartAt(x, y) == 0),
-                s.FeatureDetail, _rng);
+                s.FeatureDetail, _rng, followLines: _hide > 0);
+
+        double bare = 0;
+        var crossed = new int[_dark.Length]; // the point at which the line first came by
+        for (int i = 1; i < points.Count; i++)
+        {
+            var m = (points[i] + points[i - 1]) / 2;
+            if (!IsPale(m.X, m.Y) || (_map.Foreground is { } fg && fg.Sample(m.X, m.Y) <= 0.5f)) continue;
+            int at = (int)m.Y * _w + (int)m.X;
+            if (crossed[at] == 0 || i - crossed[at] < 10) bare += Vector2.Distance(points[i], points[i - 1]);
+            for (int y = Math.Max(0, (int)m.Y - 1); y <= Math.Min(_h - 1, (int)m.Y + 1); y++)
+                for (int x = Math.Max(0, (int)m.X - 1); x <= Math.Min(_w - 1, (int)m.X + 1); x++)
+                    if (crossed[y * _w + x] == 0) crossed[y * _w + x] = i;
+        }
 
         progress?.Report(1);
         return new InkLayer
@@ -567,6 +650,7 @@ public sealed class Walker
             FaceShare = len > 0 ? faceLen / len : 0,
             FaceBudget = EffectiveFaceBudget,
             LengthPx = len,
+            BarePx = bare,
             Seed = seed,
         };
     }
@@ -667,6 +751,61 @@ public sealed class Walker
             }
             return (new Vector2((float)sx, (float)sy), sr / _lapStart);
         }
+    }
+
+    /// <summary>What hides a line drawn over a point: this pen's tone there, or a line already drawn there.</summary>
+    float CoverAt(int i) => Math.Max(_dark[i], 0.6f * _cov[i]);
+
+    float[] Cover()
+    {
+        var cover = new float[_dark.Length];
+        for (int i = 0; i < cover.Length; i++) cover[i] = CoverAt(i);
+        return cover;
+    }
+
+    /// <summary>
+    /// Plan the trips from here to every place that still needs ink, and mark each place's score down by the bare
+    /// paper on the way. Places that need less ink than the trip would leave on bare paper are dropped.
+    /// </summary>
+    TripMap PlanTrips(Vector2 from, double[] scores)
+    {
+        int here = _part is null ? 0 : PartAt(from.X, from.Y);
+        var map = new TripMap(_w, _h, Math.Max(4, Math.Max(_w, _h) / 200), from, (x, y) =>
+        {
+            int i = y * _w + x;
+            if (_noGo is not null && _noGo[i]) return -1;
+            if (_part is not null && here > 0 && _part[i] != here) return -1;
+            return CoverAt(i);
+        }, (x, y) => { int i = y * _w + x; return Math.Max(0, _cov[i] - _dark[i] - 0.05f); }, _hide, _rng);
+
+        // How much ink each connected patch of cells still needs.
+        var patch = new double[scores.Length]; var seen = new bool[scores.Length]; var cells = new List<int>();
+        for (int start = 0; start < scores.Length; start++)
+        {
+            if (seen[start] || scores[start] <= 0) continue;
+            cells.Clear(); cells.Add(start); seen[start] = true;
+            double need = 0;
+            for (int q = 0; q < cells.Count; q++)
+            {
+                int c = cells[q], cx = c % _cw, cy = c / _cw;
+                need += _cellDemand[c];
+                for (int y = Math.Max(0, cy - 1); y <= Math.Min(_ch - 1, cy + 1); y++)
+                    for (int x = Math.Max(0, cx - 1); x <= Math.Min(_cw - 1, cx + 1); x++)
+                        if (!seen[y * _cw + x] && scores[y * _cw + x] > 0) { seen[y * _cw + x] = true; cells.Add(y * _cw + x); }
+            }
+            foreach (int c in cells) patch[c] = need;
+        }
+
+        double inkPerPx = _inkPerPass * 2 * _s.PenRadius;
+        for (int c = 0; c < scores.Length; c++)
+        {
+            if (scores[c] <= 0) continue;
+            double bare = map.BareTo(new Vector2((c % _cw + 0.5f) * Cell, (c / _cw + 0.5f) * Cell));
+            if (patch[c] < _hide * 2 * bare * inkPerPx) { scores[c] = 0; continue; } // there and back again
+            double f = 1 + Math.Pow(bare / PaleTripScale, 2);
+            scores[c] /= f * f;
+        }
+        return map;
     }
 
     int PartAt(double x, double y) => _part![Math.Clamp((int)y, 0, _h - 1) * _w + Math.Clamp((int)x, 0, _w - 1)];
@@ -819,7 +958,9 @@ public sealed class Walker
                 total += scores[c];
             }
         }
+        _way = null;
         if (best < 0.02 || total <= 0) return null;
+        var all = _hide > 0 && len > 0 ? (double[])scores.Clone() : null;
 
         // Trips over pale paper (no darkness for this pen) only add ink where the photo has none.
         // Score the strongest candidates by how much of the straight trip there is pale; the rest
@@ -828,6 +969,8 @@ public sealed class Walker
             .OrderByDescending(c => scores[c]).Take(48).ToArray();
         var kept = new double[scores.Length];
         total = 0;
+        double bestKept = 0, bareToBest = 0;
+        var straightBare = new double[scores.Length];
         foreach (int c in top)
         {
             double x = (c % _cw + 0.5) * Cell, y = (c / _cw + 0.5) * Cell;
@@ -838,9 +981,20 @@ public sealed class Walker
                 if (IsPale(from.X + dx * k / n, from.Y + dy * k / n)) pale += dist / n;
             double f = 1 + Math.Pow(pale / PaleTripScale, 2);
             kept[c] = scores[c] / (f * f);
+            straightBare[c] = pale;
             total += kept[c];
+            if (kept[c] > bestKept) { bestKept = kept[c]; bareToBest = pale; }
         }
         scores = kept;
+        // Nowhere good to go without crossing bare paper: look for a way round, to anywhere.
+        TripMap? trips = null;
+        void Plan()
+        {
+            trips = PlanTrips(from, all!);
+            scores = all!; total = scores.Sum();
+            top = Enumerable.Range(0, scores.Length).Where(c => scores[c] > 0).ToArray();
+        }
+        if (all is not null && bareToBest > 2 * _s.PenRadius) Plan();
         if (total <= 0) return null;
 
         // A cell can still hold some demand spread too thinly for the line to work there (below the
@@ -855,6 +1009,8 @@ public sealed class Walker
                 if (scores[c] <= 0) continue;
                 pick -= scores[c];
                 if (pick > 0) continue;
+                // A less likely pick can still lie across bare paper: plan, and pick again.
+                if (all is not null && trips is null && straightBare[c] > 2 * _s.PenRadius) { Plan(); break; }
 
                 // Aim at the darkest reachable pixel of a few samples in the cell; never inside a
                 // catchlight, which the line can't enter (it would circle it, inking the pupil).
@@ -870,6 +1026,7 @@ public sealed class Walker
                 if (bestD >= WorkableDemand)
                 {
                     _cellVisits[c]++;
+                    if (trips is not null) { _way = trips.WayTo(bestPt!.Value); _wayAt = 0; }
                     return bestPt;
                 }
                 _cellVisits[c] += ScrapPenalty;
