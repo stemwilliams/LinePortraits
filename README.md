@@ -13,9 +13,9 @@ The line is a momentum-driven random walk. It scribbles densely where the image 
    dotnet run --project src/LinePortraits.App
    ```
 
-3. Open a photo (Ctrl+O, or drop a file on the window). Adjust the sliders; with auto-regenerate on, the drawing updates half a second after each change. Hover over a setting to see what lowering or raising it does; click its name, or press **F1**, for the full help, including a getting-started guide.
+3. Open a photo (Ctrl+O, or drop a file on the window). The main sliders are at the top of the panel, and the rest are in the sections below; with **Redraw on every change** ticked, the drawing updates half a second after each change. Hover over a setting to see what lowering or raising it does; click its name, or press **F1**, for the full help, including a getting-started guide.
 4. Press **Estimate tone settings** to have the app find tone settings that match the photo (a few minutes; **Undo estimate** goes back).
-5. Press **Simulate plot** to watch the AxiDraw draw it and see how long it will take, then **Export SVG + log** (Ctrl+S).
+5. Press **Simulate plot** to watch the AxiDraw draw it and see how long it will take, then **Export SVG…** (Ctrl+S).
 
 Requires the .NET 9 SDK on Windows.
 
@@ -106,7 +106,7 @@ It matters most for dark or busy backgrounds. On a test image (the young man's p
 
 ## Choosing face models
 
-Under **Importance map**, **Face models** lists the models for each job, best first, with any that are not installed greyed out: **Face finder** (YuNet, then the Haar cascade) and **Face parsing** (BiSeNet ResNet34, then ResNet18, or Off for landmarks only). **Auto**, the default, uses the best installed. Hover over a model for its strengths and weaknesses. The choice is saved with your settings and kept by Defaults, and the plot log records which models drew each portrait. [models/README.md](models/README.md) explains the ranking.
+In the **Face** section, under **Importance map**, **Face models** lists the models for each job, best first, with any that are not installed greyed out: **Face finder** (YuNet, then the Haar cascade) and **Face parsing** (BiSeNet ResNet34, then ResNet18, or Off for landmarks only). **Auto**, the default, uses the best installed. Hover over a model for its strengths and weaknesses. The choice is saved with your settings and kept by Defaults, and the plot log records which models drew each portrait. [models/README.md](models/README.md) explains the ranking.
 
 ## Paper, pen and plotter
 
@@ -117,7 +117,7 @@ Under **Importance map**, **Face models** lists the models for each job, best fi
 
 ## Plot simulation
 
-**Simulate plot** draws the line as the AxiDraw will: pen by pen, in plotting order, at the plotter's speed (sped up ×1 to ×3000 with the slider), with a ring showing the pen (filled when down, hollow when travelling). In CMYK it pauses at each pen change. Under the buttons is the estimated plot time, per pen and in total.
+**Simulate plot** draws the line as the AxiDraw will: pen by pen, in plotting order, at the plotter's speed (sped up ×1 to ×3000 with the slider), with a ring showing the pen (filled when down, hollow when travelling). In CMYK it pauses at each pen change. Beside the button is the estimated plot time (hover over it for each pen).
 
 The timing uses a motion model like a plotter's planner: the pen slows for each curve (junction deviation 0.05 mm), accelerates and brakes at the set rate, and never exceeds the set speed. Top speed and acceleration follow the AxiDraw software's defaults (about 220 mm/s in its default fine-resolution mode, 40 in/s² at 100%). It is an estimate, not a measurement: likely within 20–30%. On the test photo, an A4 plot with a 2 cm border at 25% speed takes about 31 min in mono (88 m of line) and 1 h 14 min in CMYK (209 m, plus three pen changes). The command line prints the same estimate.
 
@@ -134,7 +134,7 @@ Up to 16 settings are varied: the Walk, Face and Colour settings, *Coverage radi
 
 Every drawing is seeded from the **seed message**: the same photo, settings and message always produce the same drawing, and a different message gives a different one.
 
-**Export SVG + log** writes three files side by side:
+**Export SVG…** writes three files side by side:
 
 - `.svg`: millimetres, one Inkscape layer per pen, named `1-cyan`, `2-magenta`, …
 - `.json`: the plot log, with the seed text and every setting

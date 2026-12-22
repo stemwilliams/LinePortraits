@@ -45,7 +45,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        BuildModelPickers();
         BuildSliders();
         SpeedSlider_ValueChanged(this, null!);
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -62,21 +61,66 @@ public partial class MainWindow : Window
     }
 
     // ---- Sliders -----------------------------------------------------------------
+    /// <summary>The settings to try first, shown above the sections (and again in their own section).</summary>
+    static readonly string[] Quick =
+        [nameof(WalkerSettings.Density), nameof(WalkerSettings.ImportanceStrength), nameof(WalkerSettings.LongStrokes), nameof(WalkerSettings.BackgroundKeep)];
+
+    /// <summary>Where the slider and picker builders put their controls: the section being built.</summary>
+    StackPanel _section = null!;
+    readonly Dictionary<string, Expander> _sections = [];
+
     void BuildSliders()
     {
+        _section = QuickPanel;
+        foreach (var property in Quick) AddSlider(Specs.First(s => s.Property == property));
+
         string? group = null;
         foreach (var spec in Specs)
         {
             if (spec.Group != group)
             {
                 group = spec.Group;
-                ParamPanel.Children.Add(new TextBlock { Text = group, Style = (Style)FindResource("Header") });
+                StartSection(group);
+                if (group == "Face") BuildImportancePicker();
                 if (group == "Paper & pen") BuildPaperAndPenPickers();
                 if (group == "Plotter") BuildPlotterPicker();
             }
+            AddSlider(spec);
+        }
+        StartSection("Drawing details");
+        _statsText = new TextBlock { Style = (Style)FindResource("Note"), FontFamily = new FontFamily("Consolas"), FontSize = 11, Text = "Open a photo to see each pen's line length and how complete it is." };
+        _section.Children.Add(_statsText);
+        RefreshSliders();
+    }
+
+    TextBlock _statsText = null!;
+
+    /// <summary>A collapsible section; opening one closes the others, so the panel stays short.</summary>
+    void StartSection(string name)
+    {
+        ParamPanel.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line") });
+        _section = new StackPanel();
+        var section = new Expander { Header = name, FontWeight = FontWeights.SemiBold, Content = _section };
+        _section.SetValue(System.Windows.Documents.TextElement.FontWeightProperty, FontWeights.Normal);
+        var about = Parameters.Groups.FirstOrDefault(g => g.Group == name).About;
+        if (about is not null) _section.Children.Add(new TextBlock { Text = about, Style = (Style)FindResource("Note"), Margin = new Thickness(0, 0, 0, 12) });
+        section.Expanded += (_, e) =>
+        {
+            if (!ReferenceEquals(e.OriginalSource, section)) return; // a section inside this one
+            foreach (var other in _sections.Values) if (other != section) other.IsExpanded = false;
+        };
+        _sections[name] = section;
+        ParamPanel.Children.Add(section);
+    }
+
+    TextBlock FieldLabel(string text) => new() { Text = text, Style = (Style)FindResource("FieldLabel") };
+
+    void AddSlider(ParamSpec spec)
+    {
+        {
             var label = new TextBlock { Text = spec.Label, ToolTip = ToolTipFor(spec), Cursor = System.Windows.Input.Cursors.Help };
             label.MouseLeftButtonUp += (_, _) => HelpWindow.Show(this, spec.Property);
-            var value = new TextBlock { HorizontalAlignment = HorizontalAlignment.Right, Foreground = Brushes.Gray, FontFamily = new FontFamily("Consolas") };
+            var value = new TextBlock { HorizontalAlignment = HorizontalAlignment.Right, Foreground = (Brush)FindResource("Muted") };
             var head = new DockPanel();
             DockPanel.SetDock(value, Dock.Right);
             head.Children.Add(value);
@@ -86,15 +130,19 @@ public partial class MainWindow : Window
             {
                 Minimum = spec.Min * spec.Unit, Maximum = spec.Max * spec.Unit, ToolTip = ToolTipFor(spec),
                 IsSnapToTickEnabled = spec.IsInt, TickFrequency = spec.IsInt ? spec.Unit : (spec.Max - spec.Min) * spec.Unit / 200,
-                Margin = new Thickness(0, 0, 0, 4),
+                Margin = new Thickness(0, 1, 0, 9),
             };
+            System.Windows.Automation.AutomationProperties.SetName(slider, spec.Label);
             slider.ValueChanged += (_, e) =>
             {
                 if (_suppress) return;
                 double stored = e.NewValue / spec.Unit;
                 object v = spec.IsInt ? (object)(spec.Prop.PropertyType == typeof(int) ? (int)Math.Round(stored) : Math.Round(stored)) : stored;
                 spec.Prop.SetValue(_settings, v);
-                value.Text = Format(spec);
+                _suppress = true; // keep the copy in the other place (quick settings or section) in step
+                foreach (var (other, s, v2) in _sliders)
+                    if (other == spec) { if (s != slider) s.Value = e.NewValue; v2.Text = Format(spec); }
+                _suppress = false;
                 if (spec.Property == nameof(WalkerSettings.PenWidthMm)) _settings.PenName = "";
                 SyncPickers();
                 UpdateSheet();
@@ -103,15 +151,15 @@ public partial class MainWindow : Window
             if (spec.Property == nameof(WalkerSettings.BackgroundKeep) && !Matting.Available)
             {
                 slider.IsEnabled = false;
-                label.Text += " (needs the matting model)";
+                head.ToolTip = slider.ToolTip = label.ToolTip = "Needs the portrait-matting model: see models\\README.md.";
+                label.Text += " (model not installed)";
             }
             ToolTipService.SetShowDuration(label, 60_000);
             ToolTipService.SetShowDuration(slider, 60_000);
-            ParamPanel.Children.Add(head);
-            ParamPanel.Children.Add(slider);
+            _section.Children.Add(head);
+            _section.Children.Add(slider);
             _sliders.Add((spec, slider, value));
         }
-        RefreshSliders();
     }
 
     /// <summary>What the setting does, and what lowering and raising it does.</summary>
@@ -134,6 +182,14 @@ public partial class MainWindow : Window
     }
 
     void Help_Click(object sender, RoutedEventArgs e) => HelpWindow.Show(this);
+
+    void More_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = MoreButton.ContextMenu!;
+        menu.PlacementTarget = MoreButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
 
     string Format(ParamSpec spec) => spec.Format(spec.Get(_settings));
 
@@ -161,17 +217,17 @@ public partial class MainWindow : Window
         _paperBox = new ComboBox { Margin = new Thickness(0, 0, 6, 0), ToolTip = "Standard paper sizes. The width and height sliders below follow; move them for a custom size." };
         foreach (var p in PaperSize.All) _paperBox.Items.Add(new ComboBoxItem { Content = $"{p.Name}  ({p.WidthMm:0.#} × {p.HeightMm:0.#} mm)", Tag = p });
         _paperBox.Items.Add(new ComboBoxItem { Content = "Custom size", IsEnabled = false });
-        _orientBox = new ComboBox { Width = 92 };
+        _orientBox = new ComboBox { Width = 108 };
         _orientBox.Items.Add("Portrait");
         _orientBox.Items.Add("Landscape");
-        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
         DockPanel.SetDock(_orientBox, Dock.Right);
         row.Children.Add(_orientBox);
         row.Children.Add(_paperBox);
-        ParamPanel.Children.Add(new TextBlock { Text = "Paper", Margin = new Thickness(0, 0, 0, 2) });
-        ParamPanel.Children.Add(row);
+        _section.Children.Add(FieldLabel("Paper"));
+        _section.Children.Add(row);
 
-        _penBox = new ComboBox { Margin = new Thickness(0, 0, 0, 2) };
+        _penBox = new ComboBox { Margin = new Thickness(0, 0, 0, 5) };
         _penBox.Items.Add(new ComboBoxItem { Content = "Custom (set the width below)" });
         string brand = "";
         foreach (var p in PenSpec.All)
@@ -183,14 +239,14 @@ public partial class MainWindow : Window
             }
             _penBox.Items.Add(new ComboBoxItem
             {
-                Content = $"{p.Name}  –  {p.LineMm:0.00} mm{(p.Cmyk ? "  ·  CMYK colours" : "")}", Tag = p, Padding = new Thickness(12, 1, 4, 1),
+                Content = $"{p.Name}  –  {p.LineMm:0.00} mm{(p.Cmyk ? "  ·  CMYK colours" : "")}", Tag = p, Padding = new Thickness(18, 5, 10, 5),
                 ToolTip = $"{p.Name}: line about {p.LineMm:0.00} mm on smooth paper. Colours: {p.Colours}.",
             });
         }
-        _penNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(0, 0, 0, 6) };
-        ParamPanel.Children.Add(new TextBlock { Text = "Pen", Margin = new Thickness(0, 0, 0, 2) });
-        ParamPanel.Children.Add(_penBox);
-        ParamPanel.Children.Add(_penNote);
+        _penNote = new TextBlock { Style = (Style)FindResource("Note"), Margin = new Thickness(0, 0, 0, 14) };
+        _section.Children.Add(FieldLabel("Pen"));
+        _section.Children.Add(_penBox);
+        _section.Children.Add(_penNote);
 
         _paperBox.SelectionChanged += (_, _) => { if (!_suppress && _paperBox.SelectedItem is ComboBoxItem { Tag: PaperSize }) ApplyPaper(); };
         _orientBox.SelectionChanged += (_, _) => { if (!_suppress) ApplyPaper(); };
@@ -224,7 +280,7 @@ public partial class MainWindow : Window
 
     void BuildPlotterPicker()
     {
-        _plotterBox = new ComboBox { Margin = new Thickness(0, 0, 0, 6), ToolTip = "Your AxiDraw model: the app warns if the drawing won't fit its travel." };
+        _plotterBox = new ComboBox { Margin = new Thickness(0, 0, 0, 14), ToolTip = "Your AxiDraw model: the app warns if the drawing won't fit its travel." };
         foreach (var p in PlotterSpec.All) _plotterBox.Items.Add(new ComboBoxItem { Content = $"{p.Name}  ({p.TravelXMm:0} × {p.TravelYMm:0} mm)", Tag = p });
         _plotterBox.SelectionChanged += (_, _) =>
         {
@@ -232,18 +288,43 @@ public partial class MainWindow : Window
             _settings.Plotter = p.Name;
             UpdatePlotInfo();
         };
-        ParamPanel.Children.Add(_plotterBox);
+        _section.Children.Add(FieldLabel("AxiDraw model"));
+        _section.Children.Add(_plotterBox);
     }
 
-    // ---- Face model choosers --------------------------------------------------------------
+    // ---- Importance map and face model choosers -------------------------------------------
+    ComboBox ImportanceBox = null!;
+    TextBlock ImportanceInfo = null!;
+    Expander ModelsExpander = null!;
+    readonly StackPanel ModelsPanel = new();
     ComboBox? _finderBox, _parsingBox;
+
+    void BuildImportancePicker()
+    {
+        ImportanceBox = new ComboBox { Margin = new Thickness(0, 0, 0, 5), ToolTip = "Which areas get more care. The Importance view shows the result." };
+        foreach (var name in new[] { "Face landmarks (or edges if no face)", "Edge density", "None (pure scribble)", "Load greyscale PNG…" })
+            ImportanceBox.Items.Add(new ComboBoxItem { Content = name });
+        ImportanceBox.SelectedIndex = 0;
+        ImportanceBox.SelectionChanged += ImportanceBox_SelectionChanged;
+        ImportanceInfo = new TextBlock { Style = (Style)FindResource("Note"), Margin = new Thickness(0, 0, 0, 4) };
+        _section.Children.Add(FieldLabel("Importance map"));
+        _section.Children.Add(ImportanceBox);
+        _section.Children.Add(ImportanceInfo);
+        BuildModelPickers();
+        ModelsExpander = new Expander
+        {
+            Header = "Face models", Content = ModelsPanel, Margin = new Thickness(0, 0, 0, 6),
+            ToolTip = "Which model finds the face and which outlines its parts. Listed best first; Auto uses the best one installed.",
+        };
+        _section.Children.Add(ModelsExpander);
+    }
 
     /// <summary>A list per model kind: Auto first, then every model best first; missing ones greyed out.</summary>
     void BuildModelPickers()
     {
         ComboBox Picker(string title, ModelKind kind, bool allowOff, string help)
         {
-            var box = new ComboBox { Margin = new Thickness(0, 0, 0, 6), ToolTip = help };
+            var box = new ComboBox { Margin = new Thickness(0, 0, 0, 10), ToolTip = help };
             var best = FaceModels.Best(kind);
             box.Items.Add(new ComboBoxItem { Content = best is null ? "Auto (none installed)" : $"Auto – best installed ({best.Name})", Tag = FaceModels.Auto });
             foreach (var m in FaceModels.Ranked(kind))
@@ -260,7 +341,7 @@ public partial class MainWindow : Window
                 if (kind == ModelKind.FaceFinder) _settings.FaceFinder = id; else _settings.FaceParsing = id;
                 ScheduleRegen();
             };
-            ModelsPanel.Children.Add(new TextBlock { Text = title, Margin = new Thickness(0, 0, 0, 2) });
+            ModelsPanel.Children.Add(FieldLabel(title));
             ModelsPanel.Children.Add(box);
             return box;
         }
@@ -272,7 +353,7 @@ public partial class MainWindow : Window
         var mat = FaceModels.Best(ModelKind.Matting);
         ModelsPanel.Children.Add(new TextBlock
         {
-            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 11,
+            Style = (Style)FindResource("Note"),
             Text = $"Landmarks: {lm?.Name ?? "not installed"}. Background: {mat?.Name ?? "not installed"}. (One model each, so no choice.)",
         });
     }
@@ -296,7 +377,14 @@ public partial class MainWindow : Window
     void SyncPickers()
     {
         SyncModelPickers();
-        if (_paperBox is null) return;
+        // The Colour settings only apply to CMYK.
+        if (_sections.TryGetValue("Colour", out var colour))
+        {
+            var show = _settings.Mode == ColourMode.Cmyk ? Visibility.Visible : Visibility.Collapsed;
+            colour.Visibility = show;
+            ((UIElement)ParamPanel.Children[ParamPanel.Children.IndexOf(colour) - 1]).Visibility = show; // its rule
+        }
+        if (_paperBox is null || _plotterBox is null) return;
         bool was = _suppress;
         _suppress = true;
         var (paper, landscape) = PaperSize.Match(_settings.PaperWidthMm, _settings.PaperHeightMm);
@@ -377,9 +465,9 @@ public partial class MainWindow : Window
         _timing = timing;
         _timedDrawing = d;
         var parts = d.Layers.Select((l, i) => $"{l.Ink.Name} {PlotTiming.Duration(timing.LayerSeconds[i])}");
-        PlotInfo.Text = $"Plot time ≈ {PlotTiming.Duration(timing.TotalSeconds)}"
-            + (d.Layers.Count > 1 ? $" ({string.Join(", ", parts)}) plus {timing.PenChanges} pen changes" : "")
-            + $". {timing.DrawMm / 1000:0} m of line at {settings.PenDownSpeed:0}% speed.";
+        string changes = d.Layers.Count > 1 ? $" + {timing.PenChanges} pen changes" : "";
+        PlotInfo.Text = $"About {PlotTiming.Duration(timing.TotalSeconds)} to plot{changes}  ·  {timing.DrawMm / 1000:0} m of line";
+        PlotInfo.ToolTip = $"At {settings.PenDownSpeed:0}% pen-down speed (see Plotter)." + (d.Layers.Count > 1 ? "\n" + string.Join("\n", parts) : "");
     }
 
     Drawing? _timedDrawing;
@@ -476,7 +564,11 @@ public partial class MainWindow : Window
             UpdateSheet();
             UpdatePlotInfo();
             Progress.Value = 1;
-            StatusText.Text = $"Done in {sw.Elapsed.TotalSeconds:F1}s – seed {drawing.Seed} (\"{seedText}\").";
+            PlayBar.Visibility = ThumbCard.Visibility = Visibility.Visible;
+            ExportButton.IsEnabled = true;
+            StatusText.Text = $"Drawn in {sw.Elapsed.TotalSeconds:F1} s.";
+            // The full note is in the Face section; a missing face matters enough to say here too.
+            if (impMode == 0 && _importance?.Source == "edge-density") StatusText.Text += " No face was found, so detail follows edges instead (see Face).";
             UpdateStats();
         }
         catch (OperationCanceledException) { }
@@ -537,8 +629,8 @@ public partial class MainWindow : Window
         var layout = PageLayout.Fit(_drawing.Settings, _drawing.Width, _drawing.Height);
         var lines = _drawing.Layers.Select(l =>
             $"{l.Ink.Name,-8}{l.LengthPx * layout.MmPerPx / 1000,6:F1} m  {l.Completion,4:P0} done  face {l.FaceShare,4:P0}");
-        StatsText.Text = string.Join("\n", lines) +
-            $"\nink/pass {Walker.InkPerPass(_drawing.Settings, _drawing.Width, _drawing.Height):F2}   importance: {_drawing.ImportanceSource}";
+        _statsText.Text = string.Join("\n", lines) +
+            $"\nseed {_drawing.Seed}\nink/pass {Walker.InkPerPass(_drawing.Settings, _drawing.Width, _drawing.Height):F2}   importance: {_drawing.ImportanceSource}";
     }
 
     // ---- Replay --------------------------------------------------------------------
@@ -569,6 +661,7 @@ public partial class MainWindow : Window
         _pauseUntil = DateTime.MinValue;
         _playing = true;
         PlayButton.Content = "■ Stop";
+        FinishButton.Visibility = Visibility.Visible;
         ViewDrawing.IsChecked = true;
         PenMarker.Visibility = Visibility.Visible;
         CompositionTarget.Rendering += OnFrame;
@@ -621,8 +714,10 @@ public partial class MainWindow : Window
     {
         if (!_playing) return;
         _playing = false;
+        StatusText.Text = "Simulation stopped.";
         CompositionTarget.Rendering -= OnFrame;
         PlayButton.Content = "▶ Simulate plot";
+        FinishButton.Visibility = Visibility.Collapsed;
         PenMarker.Visibility = Visibility.Collapsed;
     }
 
@@ -630,6 +725,7 @@ public partial class MainWindow : Window
     {
         StopReplay();
         await RenderFinishedAsync();
+        StatusText.Text = "Showing the finished drawing.";
         ViewDrawing.IsChecked = true;
         ShowView();
     }
@@ -660,6 +756,8 @@ public partial class MainWindow : Window
     {
         _photoPath = path;
         GettingStarted.Visibility = Visibility.Collapsed;
+        SheetHolder.Visibility = SheetLabel.Visibility = ViewSwitch.Visibility = Visibility.Visible;
+        PhotoName.Text = Path.GetFileName(path);
         Title = $"Line Portraits – {Path.GetFileName(path)}";
         if (SeedBox.Text is "" or "hello") { _suppress = true; SeedBox.Text = Path.GetFileNameWithoutExtension(path); _suppress = false; }
         await GenerateAsync();
@@ -732,8 +830,7 @@ public partial class MainWindow : Window
             EstimateInfo.Text = $"Tone error {est.Before.Score:F1} → {est.After.Score:F1} points (0 = matches the photo)"
                 + (changes.Length > 0 ? changes : "\nYour settings were already the best found.")
                 + "\n\nDrawing vs photo, darkness:\n" + est.After.Describe();
-            EstimateInfo.Visibility = Visibility.Visible;
-            UndoEstimateButton.Visibility = Visibility.Visible;
+            EstimateCard.Visibility = Visibility.Visible;
             StatusText.Text = $"Estimated in {sw.Elapsed.TotalSeconds:F0}s from {est.Renders} test drawings.";
         }
         catch (OperationCanceledException) { }
@@ -818,8 +915,7 @@ public partial class MainWindow : Window
         _settings = _beforeEstimate;
         _beforeEstimate = null;
         RefreshSliders();
-        UndoEstimateButton.Visibility = Visibility.Collapsed;
-        EstimateInfo.Visibility = Visibility.Collapsed;
+        EstimateCard.Visibility = Visibility.Collapsed;
         await GenerateAsync();
     }
 

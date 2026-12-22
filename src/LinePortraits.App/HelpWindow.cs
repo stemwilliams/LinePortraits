@@ -19,7 +19,7 @@ public sealed class HelpWindow : Window
     {
         if (_open is null)
         {
-            _open = new HelpWindow { Owner = owner };
+            _open = new HelpWindow(owner) { Owner = owner };
             _open.Closed += (_, _) => _open = null;
             _open.Show();
         }
@@ -27,12 +27,13 @@ public sealed class HelpWindow : Window
         if (property is not null) _open.JumpTo(property);
     }
 
-    HelpWindow()
+    HelpWindow(Window owner)
     {
         Title = "Line Portraits – Help";
         Width = 760; Height = 820;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Brushes.White;
+        Icon = owner.Icon;
         _viewer = new FlowDocumentScrollViewer { Document = Build(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Content = _viewer;
     }
@@ -63,29 +64,29 @@ public sealed class HelpWindow : Window
         doc.Blocks.Add(H2("Getting started"));
         doc.Blocks.Add(Steps(
             "Open a photo: Open photo… (Ctrl+O), or drop an image file on the window. A front-facing portrait with good light works best.",
-            "Wait for the first drawing. With “Regenerate when a setting changes” ticked, it redraws half a second after every change; Generate (Ctrl+Enter) redraws by hand.",
-            "Choose Mono or CMYK under Colour.",
-            "Check the face was found: the note under Importance map says so, and the Importance overlay view shows it (bright = important, cyan dots = protected catchlights).",
+            "Wait for the first drawing. With “Redraw on every change” ticked (bottom left), it redraws half a second after every change; Redraw (Ctrl+Enter) does it by hand.",
+            "Choose Mono or CMYK at the top of the panel.",
+            "Check the face was found: the note in the Face section says so, and the Importance view (top centre) shows it (bright = important, cyan dots = protected catchlights).",
             "Under Paper & pen, pick your paper size, a border in cm and your pen from the lists, so the tone of the plot matches the preview; under Plotter, pick your AxiDraw.",
             "Press Estimate tone settings to let the app find Density, Darkness gamma, Light cutoff and Face budget values that match the photo's tone (a few minutes). Undo estimate goes back.",
-            "Adjust the look: start with Legibility and Turn noise. Hover over any setting for what it does, or click its name for its entry here. To see every style setting's effect side by side on your photo, make a Proof booklet… (under Output).",
+            "Adjust the look: start with the sliders at the top (Density, Legibility, Long strokes and Background), then open a section below for more. Hover over any setting for what it does, or click its name for its entry here. To see every style setting's effect side by side on your photo, make a Proof booklet… (in the ⋯ menu, top right).",
             "Try a few seed messages: each gives a different drawing of the same photo with the same settings.",
-            "Press Simulate plot to watch the AxiDraw draw it and see how long the plot will take, and check the thumbnail test (bottom right): the likeness should still read when small.",
-            "Export SVG + log… (Ctrl+S) for the plotter. The .json log holds the seed and every setting, so Load settings… can recreate the plot exactly."));
+            "Press Simulate plot to watch the AxiDraw draw it and see how long the plot will take, and check the small thumbnail (bottom right): the likeness should still read when small.",
+            "Export SVG… (Ctrl+S) for the plotter. The .json log holds the seed and every setting, so Load settings… (in the ⋯ menu) can recreate the plot exactly."));
 
         // Controls
         doc.Blocks.Add(H2("Controls"));
         doc.Blocks.Add(Term("Seed message", "Any text. The same photo, settings and message always give the same drawing; change it for a different one."));
-        doc.Blocks.Add(Term("Colour", "Mono: one black pen, drawn from the photo's brightness. CMYK: the photo is split into four pens; each walks its own continuous line."));
-        doc.Blocks.Add(Term("Importance map", "Which areas get more care. Face landmarks finds the face, eyes, brows, nose and mouth (it needs the model files in the models folder; see Face models), and falls back to Edge density if no face is found. If the optional face-parsing model is installed, it also outlines the skin exactly and separates hair, ears, neck and clothes (the note under the menu says so), and the hair is drawn with strokes that follow the strands (see Hair flow). Edge density marks busy, detailed areas. None draws everything alike. Load greyscale PNG uses your own map: white = important."));
-        doc.Blocks.Add(Term("Face models", "Under Importance map: which model does each job, listed best first; models that aren't installed are greyed out. Auto, the default, uses the best installed. Face finder: YuNet (best) also finds turned, tilted and dimly lit faces; the Haar cascade only reliably finds straight-on, evenly lit ones. Try the other one if the note says no face was found. Face parsing: BiSeNet ResNet34 (best) is a little more accurate at hair edges, ears and the neck, and a little slower; ResNet18 is quicker; Off uses the landmarks alone, with no exact skin outline and no hair strokes. Hover over a model for details. The choice is saved with your settings, and the log records which models were used."));
+        doc.Blocks.Add(Term("Mono and CMYK", "Mono: one black pen, drawn from the photo's brightness. CMYK: the photo is split into four pens; each walks its own continuous line."));
+        doc.Blocks.Add(Term("Importance map", "In the Face section. Which areas get more care. Face landmarks finds the face, eyes, brows, nose and mouth (it needs the model files in the models folder; see Face models), and falls back to Edge density if no face is found. If the optional face-parsing model is installed, it also outlines the skin exactly and separates hair, ears, neck and clothes (the note under the menu says so), and the hair is drawn with strokes that follow the strands (see Hair flow). Edge density marks busy, detailed areas. None draws everything alike. Load greyscale PNG uses your own map: white = important."));
+        doc.Blocks.Add(Term("Face models", "In the Face section, under Importance map: which model does each job, listed best first; models that aren't installed are greyed out. Auto, the default, uses the best installed. Face finder: YuNet (best) also finds turned, tilted and dimly lit faces; the Haar cascade only reliably finds straight-on, evenly lit ones. Try the other one if the note says no face was found. Face parsing: BiSeNet ResNet34 (best) is a little more accurate at hair edges, ears and the neck, and a little slower; ResNet18 is quicker; Off uses the landmarks alone, with no exact skin outline and no hair strokes. Hover over a model for details. The choice is saved with your settings, and the log records which models were used."));
         doc.Blocks.Add(Term("Estimate tone settings", "Draws the photo about 18 times with different tone settings, side by side on all your processor cores, and keeps the one whose drawing best matches the photo's darkness. Regions that matter for a likeness count most: pupils, eyelids, brows, mouth and face skin, then hair, clothes and background (with no face found, a 3×3 grid). The result lists the changes and, for each region, the drawing's darkness against the photo's: + too dark, − too light. The tone error is the weighted average miss, in percentage points; 0 would be a perfect match. Only Density (up to 2, beyond which darks fill in solid and plots get long), Darkness gamma, Light cutoff and Face budget are changed: style settings have no right answer to measure. A good tone match isn't a guarantee of a good drawing, so judge the result, and Undo estimate if you preferred it before. It uses the current seed message, so another seed may favour slightly different values."));
         doc.Blocks.Add(Term("Paper, Pen and Plotter lists", "Paper picks a standard size and its orientation; the width and height sliders follow (move them for a custom size). The preview shows the whole sheet, with the border as a dashed line. Pen picks a pen you can buy and sets the pen width to its typical line on smooth paper; the note under it lists its colours. The widths are approximate: soft paper and slow speeds draw wider, and gel pens thinner at speed, so measure a test plot if the tone matters. Plotter picks your AxiDraw model; a warning appears under the plot time if the drawing won't fit its travel, even turned sideways."));
-        doc.Blocks.Add(Term("Simulate plot", "Draws the line as the AxiDraw will: pen by pen, in plotting order, at the plotter's real speed, sped up by the Speed slider (×1 is real time). The ring is the pen: filled while drawing, hollow while lifted and travelling. In CMYK it pauses at each pen change. Show finished jumps to the end. Under the buttons is the estimated plot time, per pen and in total; it follows Pen-down speed and Acceleration, and is an estimate, likely within 20–30%."));
-        doc.Blocks.Add(Term("View", "Drawing, the Photo as it will be drawn (with the background faded if Background is below 1), or the Importance overlay."));
-        doc.Blocks.Add(Term("Output", "Export SVG + log writes the plot (.svg in millimetres, one Inkscape layer per pen), the log (.json) and the preview (.png). Save and Load settings keep your favourite settings; Defaults resets all sliders (keeping the colour mode)."));
+        doc.Blocks.Add(Term("Simulate plot", "Draws the line as the AxiDraw will: pen by pen, in plotting order, at the plotter's real speed, sped up by the Speed slider (×1 is real time). The ring is the pen: filled while drawing, hollow while lifted and travelling. In CMYK it pauses at each pen change. Skip to end shows the finished drawing. Beside the button is the estimated plot time (hover over it for each pen); it follows Pen-down speed and Acceleration, and is an estimate, likely within 20–30%."));
+        doc.Blocks.Add(Term("View", "Drawing, the Photo as it will be drawn (with the background faded if Background is below 1), or the Importance map laid over it."));
+        doc.Blocks.Add(Term("Export and the ⋯ menu", "Export SVG writes the plot (.svg in millimetres, one Inkscape layer per pen), the log (.json) and the preview (.png). Save and Load settings keep your favourite settings; Defaults resets the look, keeping the colour mode, face models, paper, pen and plotter."));
         doc.Blocks.Add(Term("Proof booklet", "Draws your photo again with each style setting varied in turn: its minimum, halfway down, the current value, halfway up and its maximum, with every other setting as it is now. Choose PDF to print it (A4 landscape, a page per setting) or HTML to browse it on screen (a page with a folder of images beside it; each drawing has a settings file you can open with Load settings…). Every drawing has a close-up of the eyes and its tone error and line length; the current drawing is outlined in blue. Settings that don't apply are left out: colour settings in mono, Hair flow without the face-parsing model. Tone settings aren't varied, since Estimate tone settings fits those. About 60 drawings, so a minute or two; Cancel stops it. All drawings use the current seed message, so small differences between them can be chance."));
-        doc.Blocks.Add(Term("Stats", "Under the buttons: for each pen, its line length, completion (how much of its darkness got inked) and how much of its line fell inside the face. A completion well below 90% means the pen hit Max path length."));
+        doc.Blocks.Add(Term("Drawing details", "The last section: for each pen, its line length, completion (how much of its darkness got inked) and how much of its line fell inside the face. A completion well below 90% means the pen hit Max path length."));
 
         // Parameters
         doc.Blocks.Add(H2("Settings"));
@@ -123,8 +124,8 @@ public sealed class HelpWindow : Window
         // Shortcuts
         doc.Blocks.Add(H2("Keyboard"));
         doc.Blocks.Add(Term("Ctrl+O", "Open photo"));
-        doc.Blocks.Add(Term("Ctrl+Enter", "Generate"));
-        doc.Blocks.Add(Term("Ctrl+S", "Export SVG + log"));
+        doc.Blocks.Add(Term("Ctrl+Enter", "Redraw"));
+        doc.Blocks.Add(Term("Ctrl+S", "Export SVG"));
         doc.Blocks.Add(Term("F1", "This help"));
         return doc;
     }

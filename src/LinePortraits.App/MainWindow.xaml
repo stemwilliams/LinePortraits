@@ -1,18 +1,15 @@
 ﻿<Window x:Class="LinePortraits.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Line Portraits" Height="900" Width="1400" MinWidth="900" MinHeight="600"
-        Background="#F3F2EF" AllowDrop="True" Drop="Window_Drop">
+        Title="Line Portraits" Height="900" Width="1400" MinWidth="980" MinHeight="620" Icon="Assets/app.ico"
+        FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True"
+        Background="#ECE9E2" Foreground="#1F2430" AllowDrop="True" Drop="Window_Drop">
     <Window.Resources>
-        <Style TargetType="Button">
-            <Setter Property="Padding" Value="10,4"/>
-            <Setter Property="Margin" Value="0,0,6,6"/>
-        </Style>
-        <Style x:Key="Header" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0,12,0,4"/>
-            <Setter Property="Foreground" Value="#444"/>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="Enter" Modifiers="Ctrl" Command="{x:Static ApplicationCommands.New}"/>
@@ -27,141 +24,173 @@
     </Window.CommandBindings>
 
     <DockPanel>
-        <!-- Status bar -->
-        <Border DockPanel.Dock="Bottom" Background="#E6E4DF" Padding="8,4">
+        <!-- ================ Top bar ================ -->
+        <Border DockPanel.Dock="Top" Height="60" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="16,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <DockPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                    <Image Source="Assets/logo.png" Width="36" Height="36" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="Line Portraits" FontSize="15" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="PhotoName" Style="{StaticResource Note}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="No photo open"/>
+                    </StackPanel>
+                </DockPanel>
+                <Border x:Name="ViewSwitch" Grid.Column="1" Background="{StaticResource Desk}" CornerRadius="8" Padding="3" VerticalAlignment="Center" Visibility="Hidden">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="ViewDrawing" Style="{StaticResource Segment}" Content="Drawing" IsChecked="True" Checked="View_Changed"/>
+                        <RadioButton x:Name="ViewPhoto" Style="{StaticResource Segment}" Content="Photo" Checked="View_Changed" ToolTip="The photo as it will be drawn, with the background faded if you asked for that."/>
+                        <RadioButton x:Name="ViewImportance" Style="{StaticResource Segment}" Content="Importance" Checked="View_Changed" ToolTip="The importance map: brighter areas get more care. Cyan dots are the protected eye highlights."/>
+                    </StackPanel>
+                </Border>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="Open photo…" Click="Open_Click" Margin="0,0,8,0" ToolTip="Ctrl+O, or drop a photo on the window"/>
+                    <Button x:Name="ExportButton" Style="{StaticResource PrimaryButton}" Content="Export SVG…" Click="ExportSvg_Click" IsEnabled="False"
+                            ToolTip="Ctrl+S. Saves the plot (.svg), a log of the seed and every setting (.json) and a preview (.png)."/>
+                    <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Content="&#xE712;" Click="More_Click" Margin="6,0,0,0" ToolTip="More: proof booklet, preview picture, settings files" AutomationProperties.Name="More">
+                        <Button.ContextMenu>
+                            <ContextMenu FontFamily="Segoe UI" FontSize="13">
+                                <MenuItem x:Name="BookletButton" Header="Proof booklet…" Click="Booklet_Click"
+                                          ToolTip="Draws the photo with each style setting varied in turn (everything else as now) and collects the drawings into a booklet: a PDF to print, or an HTML page to browse on screen. A few minutes."/>
+                                <MenuItem Header="Save preview PNG…" Click="SavePng_Click"/>
+                                <Separator/>
+                                <MenuItem Header="Load settings…" Click="LoadSettings_Click" ToolTip="A settings file, or the .json log of an earlier plot."/>
+                                <MenuItem Header="Save settings…" Click="SaveSettings_Click"/>
+                                <MenuItem Header="Defaults" Click="Defaults_Click" ToolTip="Resets the look. Keeps your colour mode, face models, paper, pen and plotter."/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}" Content="&#xE897;" Click="Help_Click" ToolTip="Help (F1): getting started, and what every setting does" AutomationProperties.Name="Help"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ================ Settings ================ -->
+        <Border DockPanel.Dock="Left" Width="332" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
             <DockPanel>
-                <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="220" Height="12" Minimum="0" Maximum="1"/>
-                <TextBlock x:Name="StatusText" Text="Open a photo to begin (Ctrl+O, or drop a file here)." VerticalAlignment="Center"/>
+                <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="20,12">
+                    <DockPanel>
+                        <Button x:Name="GenerateButton" DockPanel.Dock="Right" Content="Redraw" Click="Generate_Click" ToolTip="Ctrl+Enter"/>
+                        <CheckBox x:Name="AutoRegen" Content="Redraw on every change" IsChecked="True" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20,18,18,16">
+                        <ListBox x:Name="ModeBox" Style="{StaticResource SegmentList}" SelectionChanged="ModeBox_SelectionChanged" SelectedIndex="0">
+                            <ListBoxItem Content="Mono" ToolTip="One black pen: a single continuous line."/>
+                            <ListBoxItem Content="CMYK" ToolTip="Four pens, cyan, magenta, yellow and black: one line each, plotted on top of each other."/>
+                        </ListBox>
+
+                        <TextBlock Style="{StaticResource FieldLabel}" Text="Seed message" Margin="0,16,0,5"/>
+                        <TextBox x:Name="SeedBox" Text="hello" ToolTip="Any text. The same photo with a different message gives a different drawing." TextChanged="SeedBox_TextChanged"/>
+
+                        <!-- The few settings that matter most; filled in code -->
+                        <StackPanel x:Name="QuickPanel" Margin="0,18,0,0"/>
+
+                        <Button x:Name="EstimateButton" Content="Estimate tone settings" Click="Estimate_Click" Margin="0,8,0,16"
+                                ToolTip="Tries different Density, Darkness gamma, Light cutoff and Face budget values and keeps the ones whose drawing best matches the photo's tone (pupils, lids, face, hair…). Takes a few minutes. Style settings are left alone."/>
+                        <Border x:Name="EstimateCard" Background="{StaticResource Paper}" CornerRadius="8" Padding="12,10" Margin="0,-6,0,16" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="EstimateInfo" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                <Button x:Name="UndoEstimateButton" Content="Undo estimate" Click="UndoEstimate_Click" Height="28" Margin="0,10,0,0" HorizontalAlignment="Left"
+                                        ToolTip="Go back to the settings you had before estimating."/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- One section per group of settings, generated in code; one is open at a time -->
+                        <StackPanel x:Name="ParamPanel"/>
+                    </StackPanel>
+                </ScrollViewer>
             </DockPanel>
         </Border>
 
-        <!-- Controls -->
-        <Border DockPanel.Dock="Left" Width="330" Background="White" BorderBrush="#DDD" BorderThickness="0,0,1,0">
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="12">
-                    <WrapPanel>
-                        <Button Content="Open photo…" Click="Open_Click"/>
-                        <Button x:Name="GenerateButton" Content="Generate" Click="Generate_Click" FontWeight="SemiBold" ToolTip="Ctrl+Enter"/>
-                        <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsEnabled="False"/>
-                        <Button Content="Help" Click="Help_Click" ToolTip="F1. Getting started, and what every setting does."/>
-                    </WrapPanel>
-                    <WrapPanel>
-                        <Button x:Name="EstimateButton" Content="Estimate tone settings" Click="Estimate_Click"
-                                ToolTip="Tries different Density, Darkness gamma, Light cutoff and Face budget values and keeps the ones whose drawing best matches the photo's tone (pupils, lids, face, hair…). About a minute. Style settings are left alone."/>
-                        <Button x:Name="UndoEstimateButton" Content="Undo estimate" Click="UndoEstimate_Click" Visibility="Collapsed"
-                                ToolTip="Go back to the settings you had before estimating."/>
-                    </WrapPanel>
-                    <TextBlock x:Name="EstimateInfo" TextWrapping="Wrap" Foreground="#555" FontFamily="Consolas" FontSize="11" Visibility="Collapsed" Margin="0,0,0,4"/>
-                    <CheckBox x:Name="AutoRegen" Content="Regenerate when a setting changes" IsChecked="True" Margin="0,2,0,0"/>
+        <!-- ================ Drawing ================ -->
+        <DockPanel>
+            <!-- Status -->
+            <Border DockPanel.Dock="Bottom" Height="32" Padding="20,0">
+                <DockPanel>
+                    <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Click="Cancel_Click" IsEnabled="False" Height="24" Margin="12,0,0,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource QuietButton}">
+                                <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="220" Minimum="0" Maximum="1" VerticalAlignment="Center">
+                        <ProgressBar.Style>
+                            <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsEnabled, ElementName=CancelButton}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ProgressBar.Style>
+                    </ProgressBar>
+                    <TextBlock x:Name="StatusText" Style="{StaticResource Note}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
 
-                    <TextBlock Style="{StaticResource Header}" Text="Seed message"/>
-                    <TextBox x:Name="SeedBox" Text="hello" ToolTip="The same photo with a different message gives a different drawing." TextChanged="SeedBox_TextChanged"/>
-
-                    <TextBlock Style="{StaticResource Header}" Text="Colour"/>
-                    <ComboBox x:Name="ModeBox" SelectionChanged="ModeBox_SelectionChanged">
-                        <ComboBoxItem Content="Mono (one black pen)" IsSelected="True"/>
-                        <ComboBoxItem Content="CMYK (four pens: C, M, Y, K)"/>
-                    </ComboBox>
-
-                    <TextBlock Style="{StaticResource Header}" Text="Importance map"/>
-                    <ComboBox x:Name="ImportanceBox" SelectionChanged="ImportanceBox_SelectionChanged">
-                        <ComboBoxItem Content="Face landmarks (falls back to edges)" IsSelected="True"/>
-                        <ComboBoxItem Content="Edge density"/>
-                        <ComboBoxItem Content="None (pure scribble)"/>
-                        <ComboBoxItem Content="Load greyscale PNG…"/>
-                    </ComboBox>
-                    <TextBlock x:Name="ImportanceInfo" TextWrapping="Wrap" Foreground="#777" FontSize="11" Margin="0,3,0,0"/>
-                    <Expander x:Name="ModelsExpander" Header="Face models" Margin="0,6,0,0" ToolTip="Which model finds the face and which outlines its parts. Listed best first; Auto uses the best one installed.">
-                        <StackPanel x:Name="ModelsPanel" Margin="0,4,0,0"/>
-                    </Expander>
-
-                    <!-- Sliders are generated in code from the parameter list -->
-                    <StackPanel x:Name="ParamPanel"/>
-
-                    <TextBlock Style="{StaticResource Header}" Text="Plot simulation"/>
-                    <WrapPanel>
-                        <Button x:Name="PlayButton" Content="▶ Simulate plot" Click="Play_Click"
-                                ToolTip="Draws the line the way the AxiDraw will: in plotting order, pen by pen, at the plotter's speed (speeded up by the slider below), slowing for curves. The red ring is the pen; hollow when lifted."/>
-                        <Button Content="Show finished" Click="Finish_Click"/>
-                    </WrapPanel>
-                    <DockPanel>
-                        <TextBlock Text="Speed" Width="44" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="SpeedText" DockPanel.Dock="Right" Width="54" TextAlignment="Right" Foreground="Gray" FontFamily="Consolas" VerticalAlignment="Center"/>
-                        <Slider x:Name="SpeedSlider" Minimum="0" Maximum="3.5" Value="1.5" ValueChanged="SpeedSlider_ValueChanged"
+            <!-- Plot playback -->
+            <Border x:Name="PlayBar" DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10"
+                    Margin="20,0,20,2" Padding="12,9" Visibility="Collapsed">
+                <DockPanel>
+                    <Button x:Name="PlayButton" Content="▶ Simulate plot" Click="Play_Click" Width="132" Padding="0"
+                            ToolTip="Draws the line the way the AxiDraw will: in plotting order, pen by pen, at the plotter's speed (speeded up by the slider), slowing for curves. The red ring is the pen; hollow when lifted."/>
+                    <Button x:Name="FinishButton" Style="{StaticResource QuietButton}" Content="Skip to end" Click="Finish_Click" Visibility="Collapsed" Margin="4,0,0,0"/>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource Note}" Text="Speed" VerticalAlignment="Center" Margin="12,0,8,0"/>
+                        <Slider x:Name="SpeedSlider" Width="120" Minimum="0" Maximum="3.5" Value="1.5" ValueChanged="SpeedSlider_ValueChanged"
                                 ToolTip="How much faster than the real plotter the simulation runs: ×1 is real time, so you can watch the pen move at its true speed."/>
-                    </DockPanel>
-                    <TextBlock x:Name="PlotInfo" TextWrapping="Wrap" Foreground="#555" FontSize="11.5" Margin="0,2,0,0"/>
-                    <TextBlock x:Name="PlotWarning" TextWrapping="Wrap" Foreground="#B45309" FontSize="11.5" Margin="0,2,0,0" Visibility="Collapsed"/>
-
-                    <TextBlock Style="{StaticResource Header}" Text="View"/>
-                    <WrapPanel>
-                        <RadioButton x:Name="ViewDrawing" Content="Drawing" IsChecked="True" Margin="0,0,12,0" Checked="View_Changed"/>
-                        <RadioButton x:Name="ViewPhoto" Content="Photo" Margin="0,0,12,0" Checked="View_Changed"/>
-                        <RadioButton x:Name="ViewImportance" Content="Importance overlay" Checked="View_Changed"/>
-                    </WrapPanel>
-
-                    <TextBlock Style="{StaticResource Header}" Text="Output"/>
-                    <WrapPanel>
-                        <Button Content="Export SVG + log…" Click="ExportSvg_Click" ToolTip="Ctrl+S. Writes .svg, .json (seed + settings) and .png"/>
-                        <Button Content="Save preview PNG…" Click="SavePng_Click"/>
-                        <Button x:Name="BookletButton" Content="Proof booklet…" Click="Booklet_Click"
-                                ToolTip="Draws the photo with each style setting varied in turn (everything else as now) and collects the drawings into a booklet: a PDF to print, or an HTML page to browse on screen. A few minutes."/>
-                    </WrapPanel>
-                    <WrapPanel>
-                        <Button Content="Save settings…" Click="SaveSettings_Click"/>
-                        <Button Content="Load settings…" Click="LoadSettings_Click"/>
-                        <Button Content="Defaults" Click="Defaults_Click"/>
-                    </WrapPanel>
-
-                    <TextBlock x:Name="StatsText" TextWrapping="Wrap" Foreground="#555" FontFamily="Consolas" FontSize="11" Margin="0,10,0,0"/>
-                </StackPanel>
-            </ScrollViewer>
-        </Border>
-
-        <!-- Canvas -->
-        <Grid Background="#E9E7E2">
-            <!-- The sheet of paper, in mm; the Viewbox scales it to the window. -->
-            <Border Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center" Background="White">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.25"/>
-                </Border.Effect>
-                <Viewbox Stretch="Uniform">
-                    <Canvas x:Name="Sheet" Width="210" Height="297" Background="White" ClipToBounds="True">
-                        <Image x:Name="MainImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
-                        <Rectangle x:Name="BorderGuide" Stroke="#9FB3CF" StrokeThickness="0.4" StrokeDashArray="6 4" IsHitTestVisible="False"/>
-                        <Ellipse x:Name="PenMarker" Width="4" Height="4" Stroke="#E11D48" StrokeThickness="0.6" Visibility="Collapsed" IsHitTestVisible="False"/>
-                    </Canvas>
-                </Viewbox>
+                        <TextBlock x:Name="SpeedText" Width="46" TextAlignment="Right" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="14,0,0,0">
+                        <TextBlock x:Name="PlotInfo" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="PlotWarning" TextWrapping="Wrap" Foreground="{StaticResource Warn}" FontSize="11.5" Margin="0,2,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </DockPanel>
             </Border>
-            <TextBlock x:Name="SheetLabel" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,10" Foreground="#888" FontSize="11"/>
-            <!-- Shown until a photo is opened -->
-            <Border x:Name="GettingStarted" Background="White" BorderBrush="#DDD" BorderThickness="1" Padding="28,22"
-                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
-                <StackPanel>
-                    <TextBlock Text="Getting started" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                    <TextBlock TextWrapping="Wrap" LineHeight="22">
-                        1. Open a portrait photo (Ctrl+O), or drop one on this window.<LineBreak/>
-                        2. Choose Mono (one pen) or CMYK (four pens) under Colour.<LineBreak/>
-                        3. Under Paper &amp; pen, pick your paper, border and pen.<LineBreak/>
-                        4. Adjust the look; start with Legibility, Density and Turn noise.<LineBreak/>
-                        5. Try a few seed messages, then Export SVG + log (Ctrl+S).
-                    </TextBlock>
-                    <TextBlock TextWrapping="Wrap" Foreground="#666" Margin="0,12,0,14"
-                               Text="Hover over any setting to see what raising or lowering it does. Click its name, or press F1, for the full help."/>
-                    <WrapPanel>
-                        <Button Content="Open photo…" Click="Open_Click" FontWeight="SemiBold"/>
-                        <Button Content="Help" Click="Help_Click"/>
-                    </WrapPanel>
-                </StackPanel>
-            </Border>
-            <!-- Thumbnail test: does it still read as that person at postage-stamp size? -->
-            <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,16" Background="White"
-                    BorderBrush="#BBB" BorderThickness="1" Padding="4" ToolTip="Thumbnail test">
-                <StackPanel>
-                    <Image x:Name="ThumbImage" Width="90" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock Text="thumbnail test" FontSize="9" Foreground="#888" HorizontalAlignment="Center"/>
-                </StackPanel>
-            </Border>
-        </Grid>
+
+            <Grid>
+                <!-- The sheet of paper, in mm; the Viewbox scales it to the window. -->
+                <Border x:Name="SheetHolder" Margin="24,24,24,30" HorizontalAlignment="Center" VerticalAlignment="Center" Background="White" Visibility="Collapsed">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="22" ShadowDepth="3" Opacity="0.18" Color="#4A4436"/>
+                    </Border.Effect>
+                    <Viewbox Stretch="Uniform">
+                        <Canvas x:Name="Sheet" Width="210" Height="297" Background="White" ClipToBounds="True">
+                            <Image x:Name="MainImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <Rectangle x:Name="BorderGuide" Stroke="#C9D3E0" StrokeThickness="0.3" StrokeDashArray="6 4" IsHitTestVisible="False"/>
+                            <Ellipse x:Name="PenMarker" Width="4" Height="4" Stroke="#E11D48" StrokeThickness="0.6" Visibility="Collapsed" IsHitTestVisible="False"/>
+                        </Canvas>
+                    </Viewbox>
+                </Border>
+                <TextBlock x:Name="SheetLabel" Style="{StaticResource Note}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,8" Visibility="Collapsed"/>
+
+                <!-- Shown until a photo is opened -->
+                <Border x:Name="GettingStarted" Background="{StaticResource Panel}" CornerRadius="16" Padding="48,40" HorizontalAlignment="Center" VerticalAlignment="Center" Width="460">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="26" ShadowDepth="3" Opacity="0.12" Color="#4A4436"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <Image Source="Assets/logo.png" Width="92" Height="92" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Drop a portrait here" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,6"/>
+                        <TextBlock Foreground="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" LineHeight="20"
+                                   Text="It will be redrawn as one continuous line per pen, ready for your plotter. A front-facing photo in good light works best."/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,0">
+                            <Button Style="{StaticResource PrimaryButton}" Content="Open photo…" Click="Open_Click" Margin="0,0,8,0"/>
+                            <Button Style="{StaticResource QuietButton}" Content="How it works" Click="Help_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Thumbnail test: does it still read as that person at postage-stamp size? -->
+                <Border x:Name="ThumbCard" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,14" Background="White" CornerRadius="6" Visibility="Collapsed"
+                        BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="6" ToolTip="Thumbnail test: the likeness should still read at this size.">
+                    <Image x:Name="ThumbImage" Width="72" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Border>
+            </Grid>
+        </DockPanel>
     </DockPanel>
 </Window>
