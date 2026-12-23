@@ -54,6 +54,7 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
 - **Hair** (*Hair flow*, needs the face-parsing model): in hair, the curl and the pull towards nearby darkness fade out, and the line runs along the strands instead. Strand directions come from the full-resolution photo (a smoothed structure tensor of its fine gradients), where single hairs are still visible. Trips across hair follow the strands only where they head towards the target, so the line doesn't circle it.
 - **Form** (*Form flow*): outside the hair, the line follows the form of the face and body: the direction of constant brightness, from the photo's structure tensor smoothed at two broad scales, so it runs along the cheek, round the nose and down the neck. Along that direction the random turning is mostly taken back and the curl dies away, so the line runs in long strokes; across it, the curl is kept, so the line turns back and the next stroke lies beside the last. Small dark features (pupils, nostrils, mouth corners) keep their tight loops, or their darkness would be carried out into blobs.
 - **Trips** (*Hide trips*): when the best next area lies across bare paper, the pen plans the cheapest way to everywhere that still needs ink, with bare paper costing far more than existing tone or an earlier line. It picks what it can reach under cover, follows the planned way, and drops scraps that need less ink than the trip would leave on bare paper. Ways are varied, and avoid places that already have too much ink, so they don't wear a groove.
+- **Muted colours** (*Colour strength*, CMYK): whatever is grey in a colour goes to the black pen, and eyes, lips and fair hair are mostly grey in a photo's numbers. Colours with a clear hue get more of it and less black, most in lips and hair; greys and near-blacks stay. Irises are too close to grey to stretch, so the balance of blue and red picks blue, green or brown for both eyes. Pens also space their lines further apart where a tone is fainter than one pass. Tone error is measured against the photo with these colours.
 - **Open and close work** (*Line variety*, needs a face): outside the face and hair the line works in long strokes, each with its own slight bend, that run on until they reach the edge of an area. Each counts for more ink there, so they lie further apart. In the face the steps and loops are a little smaller.
 - **Similar tones** (*Tone separation*): before drawing, each point of the person is compared with the average brightness around it, at the scale of the face's forms, and the difference is stretched, so jaw and neck or nose and cheek don't merge into one grey. It acts mostly on the middle tones, so light skin isn't bleached and dark hair doesn't fill in. Averages are taken inside the person only, which avoids a halo against the background.
 - **Features** (*Feature detail*, needs a face): before drawing, the contrast around the eyes, nostrils and mouth is raised, so they stand out from the skin. Once the tone is done, the darkest pen finishes by going over the dark lines the photo has there (lids, lip line, nostrils), found as crests of darkness and followed as strokes, up to four or five passes on the strongest. It finishes one feature before moving to the next, and travels between them under existing shading where it can, so it is still one continuous line.
@@ -101,7 +102,7 @@ The trade-offs:
 - **Tone.** With the fine pen, drawings at Density 1 come out lighter than the photo (Mum's face 45% ink against 56%). *Estimate tone settings* fixes this, usually by raising Density.
 - **A thick pen hides the strokes.** With a 0.35 mm pen or wider, Form flow changes little; lower the working size and max path length too, or the drawing takes far longer than it needs to.
 
-Settings files and plot logs saved earlier keep their own pen and sizes, and load with Form flow, Long strokes, Feature detail, Tone separation, Hide trips or Line variety at 0 if they predate them. (Later fixes to the line itself, such as the orbit check, do change redrawn versions.)
+Settings files and plot logs saved earlier keep their own pen and sizes, and load with Form flow, Long strokes, Feature detail, Tone separation, Hide trips, Line variety or Colour strength at 0 if they predate them. (Later fixes to the line itself, such as the orbit check, do change redrawn versions.)
 ## Removing the background
 
 With the optional matting model installed (see `models/README.md`), the **Background** setting (under Tone) fades the photo's background towards white paper before drawing: 1 draws it as photographed, 0 removes it, and values in between leave a lighter trace. It follows the matte's soft edge, so wispy hair fades out rather than being cut. The Photo view shows the photo as it will be drawn, the tone error and *Estimate tone settings* compare the drawing against that, and the proof booklet gives it a page.
@@ -138,7 +139,45 @@ The timing uses a motion model like a plotter's planner: the pen slows for each 
 - **PDF, for printing:** A4 landscape, a cover page with the photo, the base drawing and every setting, then a page per setting with its help text. About 15 MB.
 - **HTML, for the screen:** `name.html` with a `name_files` folder beside it (keep them together). A sidebar jumps between settings; click a drawing to open it full size; each drawing's **settings** file opens with **Load settings…**. About 50 MB.
 
-Up to 21 settings are varied (at most 85 drawings): the Walk, Face and Colour settings, *Tone separation*, *Coverage radius* and, with the matting model, *Background*. The other tone settings are left to *Estimate tone settings*, colour settings appear only in CMYK, *Hair flow* only with the face-parsing model, *Catchlight size* only when catchlights were found. On 16 cores a CMYK booklet of about 60 drawings (before the newest settings were added) took about 80 s at the earlier 0.35 mm defaults; expect several minutes at the fine-line defaults.
+Up to 22 settings are varied (at most 89 drawings): the Walk, Face and Colour settings, *Tone separation*, *Coverage radius* and, with the matting model, *Background*. The other tone settings are left to *Estimate tone settings*, colour settings appear only in CMYK, *Hair flow* only with the face-parsing model, *Catchlight size* only when catchlights were found. On 16 cores a CMYK booklet of about 60 drawings (before the newest settings were added) took about 80 s at the earlier 0.35 mm defaults; expect several minutes at the fine-line defaults.
+
+## Photo advice
+
+When a photo is opened it is measured, and the rules in `advice/photo-advice.json` suggest settings for it. With an untouched look the advice is applied before the first drawing; settings that were changed or loaded are only offered it. The file is copied beside the app when it is built, and read again for every photo, so a rule can be added without a new build (edit the copy in the app's own `advice` folder to try it at once, and the one in the repository to keep it).
+
+```json
+{
+  "id": "hard-shadows",
+  "when": { "faceDarkest": "<0.32", "lidsTone": "<0.33" },
+  "set": { "DarknessGamma": 1.8, "FeatureDetail": 0.1 },
+  "why": "Deep shadows on the face: the eyes and nose would fill in solid.",
+  "learnedFrom": "Jack"
+}
+```
+
+All conditions must hold (`<`, `<=`, `>`, `>=`, `0.2..0.4`); `mode` is `cmyk` or `mono`, and `now.Density` tests a current setting. Later rules win. A rule without `set` only gives a hint. Mistakes are shown on the card and that rule is skipped.
+
+To see the numbers for a photo: `LinePortraits.Cli photo.jpg --mode cmyk --survey`. To draw with the advice: `--advice`.
+
+**Photo analysis…** in the ⋯ menu (`--analyse` on the command line) shows the measurements in words, how much lighter or darker than the photo each part of the drawing came out, and suggestions to apply. Those judged from the drawing come from the `drawingRules` list in the same file. They can test `drawnPupils`, `drawnEyelids`, `drawnBrows`, `drawnMouth`, `drawnFace`, `drawnHair`, `drawnNeck` and `drawnBackground` (darker than the photo is +, lighter is −, from −1 to 1; `drawnWhole` when no face was found) and are never applied by themselves. In both lists, a value in quotes with a sign, such as `"-0.04"`, is a step from the current setting.
+
+| Measurement | What it is (tones 0 = black to 1 = white) |
+|---|---|
+| `faceFound` | 1 if a face was found, else 0 |
+| `eyeWidth` | width of an eye, in thousandths of the photo's long side: how large the face is |
+| `faceTone` | average tone of the skin on the face |
+| `faceDarkest` | tone of the darkest tenth of the face: low = deep shadows |
+| `faceLightest` | tone of the lightest tenth of the face: high = glare |
+| `faceColour` | strength of colour in the face: near 0 = a black and white photo |
+| `faceSides` | difference in tone between the two halves of the face: high = lit from one side |
+| `hairTone` | average tone of the hair |
+| `hairLightest` | tone of the lightest tenth of the hair |
+| `hairColour` | strength of colour in the hair: low = grey, white or black |
+| `lidsTone` | average tone just above the eyes |
+| `lidsDarkest` | tone of the darkest tenth there: very low = heavy lashes or make-up |
+| `mouthColour` | strength of colour in the mouth |
+| `backgroundFound` | 1 if the person can be separated from the background, else 0 |
+| `backgroundTone` | average tone of the background: near 1 = white or already removed |
 
 ## Reproducibility
 
@@ -167,6 +206,9 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 | `--strength 0..1` | Legibility dial |
 | `--out name` | Output base name |
 | `--scale n` | Preview pixels per working pixel |
+| `--survey` | Measure the photo, print the numbers and the advice for it, and stop |
+| `--analyse` | After drawing, compare it with the photo and print suggestions; writes `<out>_suggested.json` |
+| `--advice` | Apply the advice for this photo before drawing |
 | `--estimate` | Search tone settings first; prints the report and writes `<out>_estimate.json` |
 | `--booklet file.pdf\|file.html` | Write a proof booklet instead of a drawing (`.png` writes the pages as images) |
 | `--steps 3\|5` | Values per setting in the booklet (default 5) |

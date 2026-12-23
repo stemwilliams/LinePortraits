@@ -50,9 +50,11 @@
                     <Button Content="Open photo…" Click="Open_Click" Margin="0,0,8,0" ToolTip="Ctrl+O, or drop a photo on the window"/>
                     <Button x:Name="ExportButton" Style="{StaticResource PrimaryButton}" Content="Export SVG…" Click="ExportSvg_Click" IsEnabled="False"
                             ToolTip="Ctrl+S. Saves the plot (.svg), a log of the seed and every setting (.json) and a preview (.png)."/>
-                    <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Content="&#xE712;" Click="More_Click" Margin="6,0,0,0" ToolTip="More: proof booklet, preview picture, settings files" AutomationProperties.Name="More">
+                    <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Content="&#xE712;" Click="More_Click" Margin="6,0,0,0" ToolTip="More: photo analysis, proof booklet, preview picture, settings files" AutomationProperties.Name="More">
                         <Button.ContextMenu>
                             <ContextMenu FontFamily="Segoe UI" FontSize="13">
+                                <MenuItem Header="Photo analysis…" Click="Analyse_Click"
+                                          ToolTip="What the photo is like, where the drawing is lighter or darker than it, and settings to try, with an Apply button."/>
                                 <MenuItem x:Name="BookletButton" Header="Proof booklet…" Click="Booklet_Click"
                                           ToolTip="Draws the photo with each style setting varied in turn (everything else as now) and collects the drawings into a booklet: a PDF to print, or an HTML page to browse on screen. A few minutes."/>
                                 <MenuItem Header="Save movie…" Click="Movie_Click" ToolTip="An MP4 of the drawing being plotted: 30, 15 or 60 seconds, chosen as the file type."/>
@@ -90,6 +92,15 @@
 
                         <!-- The few settings that matter most; filled in code -->
                         <StackPanel x:Name="QuickPanel" Margin="0,18,0,0"/>
+
+                        <!-- What the advice file says about this photo -->
+                        <Border x:Name="AdviceCard" Background="{StaticResource Paper}" CornerRadius="8" Padding="12,10" Margin="0,4,0,8" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="AdviceTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="AdviceInfo" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                <Button x:Name="AdviceButton" Content="Apply" Click="Advice_Click" Height="28" Margin="0,10,0,0" HorizontalAlignment="Left"/>
+                            </StackPanel>
+                        </Border>
 
                         <Button x:Name="EstimateButton" Content="Estimate tone settings" Click="Estimate_Click" Margin="0,8,0,16"
                                 ToolTip="Tries different Density, Darkness gamma, Light cutoff and Face budget values and keeps the ones whose drawing best matches the photo's tone (pupils, lids, face, hair…). Takes a few minutes. Style settings are left alone."/>

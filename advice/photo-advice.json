@@ -1,0 +1,127 @@
+{
+  // Advice for new photos. When a photo is opened the app measures it (see "Photo advice" in README.md for the
+  // measurements) and goes through these rules from top to bottom; where two set the same thing, the later one wins.
+  // The file is read again for every photo, so it can be changed while the app is running.
+  //   when: every condition must hold. "<0.3", ">=0.7", "0.2..0.4", or a mode: "cmyk" / "mono".
+  //         "now.Density" and so on test the current setting instead of the photo.
+  //   set:  settings by their name in the settings files. Leave it out for a rule that only gives a hint.
+
+  "autoApply": true, // false: only ever offer advice
+
+  "rules": [
+    {
+      "id": "skin-tone-in-colour",
+      "when": { "mode": "cmyk", "faceFound": ">=1" },
+      "set": { "LightCutoff": 0.16 },
+      "why": "In colour, the usual cutoff leaves lit skin as white paper.",
+      "learnedFrom": "Mum, H2, smw4, Jen"
+    },
+    {
+      "id": "fair-skin",
+      "when": { "faceTone": ">=0.68" },
+      "set": { "FeatureDetail": 0.4 },
+      "why": "Fair skin: the features already stand out, and full detail looks drawn on.",
+      "learnedFrom": "Mum, H2"
+    },
+    {
+      "id": "hard-shadows",
+      "when": { "faceDarkest": "<0.32", "lidsTone": "<0.33", "faceColour": ">=0.08" },
+      "set": { "DarknessGamma": 1.8, "ToneSeparation": 0.35, "FeatureDetail": 0.1, "LightCutoff": 0.2 },
+      "why": "Deep shadows on the face: the eyes and nose would fill in solid.",
+      "learnedFrom": "Jack"
+    },
+    {
+      "id": "dark-lashes",
+      "when": { "lidsDarkest": "<0.125", "faceColour": ">=0.08" },
+      "set": { "FeatureDetail": 0 },
+      "why": "Very dark around the eyes (lashes, make-up or shadow): more detail would turn them black.",
+      "learnedFrom": "Jen, Jen-and-Mark"
+    },
+    {
+      "id": "fair-hair",
+      "when": { "mode": "cmyk", "hairLightest": ">=0.7", "hairColour": ">=0.3" },
+      "set": { "ColourStrength": 0.6, "ToneSeparation": 0.3, "LightCutoff": 0.12 },
+      "why": "Blonde hair: keeps it golden instead of brown or black.",
+      "learnedFrom": "Jen"
+    },
+    {
+      "id": "density-too-high",
+      "when": { "mode": "cmyk", "now.Density": ">=1.6" },
+      "set": { "Density": 1 },
+      "why": "With four pens this Density puts everything on twice, which hides the colours.",
+      "learnedFrom": "Jen (the first saved settings had Density 2)"
+    },
+    {
+      "id": "black-and-white-photo",
+      "when": { "mode": "cmyk", "faceColour": "<0.08" },
+      "why": "This is a black and white photo: Mono will suit it better.",
+      "learnedFrom": "Jen.jpg, Jen2.jpg"
+    },
+    {
+      "id": "busy-background",
+      "when": { "backgroundFound": ">=1", "backgroundTone": "<0.9", "now.BackgroundKeep": ">0.3" },
+      "why": "The background will take a lot of ink. For the person alone, set Background to 0.",
+      "learnedFrom": "smw4, Jack"
+    },
+    {
+      "id": "small-face",
+      "when": { "faceFound": ">=1", "eyeWidth": "<50" },
+      "why": "The face is small in this photo, so the eyes get little detail. A closer crop will draw better.",
+      "learnedFrom": "jack.jpg, paul.jpg"
+    },
+    {
+      "id": "no-face",
+      "when": { "faceFound": "<1" },
+      "why": "No face was found, so nothing gets special care. Try a photo facing the camera, or the other face finder.",
+      "learnedFrom": ""
+    }
+  ],
+
+  // For the Photo analysis window: small corrections judged from a finished drawing. They are never applied by themselves.
+  // drawnFace, drawnHair, drawnEyelids and so on say how much darker (+) or lighter (-) than the photo that part came out.
+  // "-0.04" in quotes is a step from the current setting.
+  "drawingRules": [
+    {
+      "id": "face-too-light",
+      "when": { "drawnFace": "<-0.06" },
+      "set": { "LightCutoff": "-0.04" },
+      "why": "The face came out lighter than the photo: a lower cutoff puts more line on lit skin."
+    },
+    {
+      "id": "face-much-too-light",
+      "when": { "drawnFace": "<-0.12" },
+      "set": { "LightCutoff": "-0.08" },
+      "why": "The face came out much lighter than the photo: a lower cutoff puts more line on lit skin."
+    },
+    {
+      "id": "everything-too-dark",
+      "when": { "drawnFace": ">0.12", "drawnHair": ">0.1", "now.Density": ">1" },
+      "set": { "Density": "-0.3" },
+      "why": "Everything came out much darker than the photo: there is simply too much line."
+    },
+    {
+      "id": "face-too-dark",
+      "when": { "drawnFace": ">0.06" },
+      "set": { "DarknessGamma": "+0.2" },
+      "why": "The face came out darker than the photo: a higher gamma lightens the middle tones."
+    },
+    {
+      "id": "eyes-too-dark",
+      "when": { "drawnEyelids": ">0.08" },
+      "set": { "FeatureDetail": "-0.2" },
+      "why": "The lids came out darker than the photo: less feature detail opens the eyes."
+    },
+    {
+      "id": "hair-too-light",
+      "when": { "drawnHair": "<-0.1", "drawnFace": "<0.03" },
+      "set": { "DarknessGamma": "-0.2" },
+      "why": "The hair came out lighter than the photo: a lower gamma darkens the middle tones."
+    },
+    {
+      "id": "hair-too-dark",
+      "when": { "drawnHair": ">0.08" },
+      "set": { "ToneSeparation": "-0.15" },
+      "why": "The hair came out darker than the photo: less tone separation keeps it lighter."
+    }
+  ]
+}

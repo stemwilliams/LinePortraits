@@ -53,9 +53,11 @@ public static class PortraitGenerator
     {
         int seed = Seed.FromText(seedText);
         image = Prepare(image, importance, settings);
-        var photo = image;
+        var prepared = image;
+        var photo = ColourStrength.Apply(image, importance, settings);
         image = ToneSeparation.Apply(image, importance, settings.ToneSeparation);
         image = FeaturePass.Sharpen(image, importance, settings.FeatureDetail);
+        image = ColourStrength.Apply(ColourStrength.Restore(image, prepared, importance, settings), importance, settings);
         var lum = image.Luminance().Blur(1.0);
         var (gx, gy) = Gradients.Sobel(lum);
         var separations = Separation.Separate(image, settings);
@@ -125,6 +127,10 @@ public static class PortraitGenerator
         }
         return new SourceImage(new Raster(image.Width, image.Height, r), new Raster(image.Width, image.Height, g), new Raster(image.Width, image.Height, b));
     }
+
+    /// <summary>What the finished drawing is scored against: the prepared photo, with its colours as strong as they are drawn.</summary>
+    public static SourceImage Target(SourceImage image, ImportanceMap importance, WalkerSettings settings) =>
+        ColourStrength.Apply(Prepare(image, importance, settings), importance, settings);
 
     /// <summary>Each CMYK pen gets slightly different parameters, so the layers don't move in lockstep.</summary>
     static WalkerSettings Vary(WalkerSettings s, int seed)

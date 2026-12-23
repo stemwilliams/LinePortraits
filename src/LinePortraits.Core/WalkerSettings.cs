@@ -112,6 +112,11 @@ public sealed class WalkerSettings
     public ColourMode Mode { get; set; } = ColourMode.Mono;
     /// <summary>0..1: how much grey is moved from C, M, Y into K.</summary>
     public double BlackGeneration { get; set; } = 0.8;
+    /// <summary>
+    /// 0..1: how far muted colours (eyes, lips, fair hair) are brought out instead of going to the black pen.
+    /// Settings files and logs saved before this setting existed load with 0.
+    /// </summary>
+    public double ColourStrength { get; set; } = 0.5;
     /// <summary>Random per-layer variation of the walk parameters in CMYK mode (0 = identical).</summary>
     public double LayerVariation { get; set; } = 0.12;
 
@@ -161,6 +166,8 @@ public sealed class WalkerSettings
             s.HideTrips = 0;
         if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(LineVariety), out _))
             s.LineVariety = 0;
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty(nameof(ColourStrength), out _))
+            s.ColourStrength = 0;
         return s;
     }
     public static JsonSerializerOptions JsonOptions => Json;

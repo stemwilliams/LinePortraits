@@ -135,6 +135,7 @@ public sealed class Walker
         _s = settings;
         _map = importance;
         _hide = Math.Clamp(settings.HideTrips, 0, 1);
+        if (settings.Mode == ColourMode.Cmyk) _spread = Math.Clamp(2 * settings.ColourStrength, 0, 1);
         if (settings.FormFlow > 0) _form = form;
         if (flow is not null && importance.Hair is not null && settings.HairFlow > 0)
         {
@@ -235,6 +236,14 @@ public sealed class Walker
         }
         else EffectiveFaceBudget = settings.FaceBudget;
     }
+
+    /// <summary>
+    /// Colour strength: how much wider a band a line covers in a tone fainter than one pass of the pen. Lines the
+    /// usual distance apart can't be fainter than that, so faint black turned fair hair and lit skin dark; set
+    /// further apart they can.
+    /// </summary>
+    double Spread(float dark) => _spread <= 0 ? 1 : 1 + _spread * (Math.Clamp(_inkPerPass / Math.Max(dark, 0.01), 1, 3) - 1);
+    readonly double _spread;
 
     float DemandAt(double x, double y)
     {
@@ -599,7 +608,7 @@ public sealed class Walker
             // the area around the eyes ~1.4x darker than the photo.
             float darkHere = _dark[(int)py * _w + (int)px];
             Deposit(px, py, nx, ny, _inkPerPass * Lerp(1, DarkFeatureDiscount, w * darkHere)
-                * Lerp(1, 1.8, loose), s.PenRadius); // open areas: each stroke counts for more, so they lie further apart
+                * Lerp(1, 1.8, loose), s.PenRadius * Spread(darkHere)); // open areas: each stroke counts for more, so they lie further apart
 
             double seg = Math.Sqrt((nx - px) * (nx - px) + (ny - py) * (ny - py));
             len += seg;

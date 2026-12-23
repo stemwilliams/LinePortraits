@@ -493,8 +493,14 @@ public partial class MainWindow : Window
         int impMode = ImportanceBox.SelectedIndex;
         string path = _photoPath;
         string? png = _importancePng;
+        // Advice goes in by itself only while the look is untouched (or is still what advice made it for the last
+        // photo): settings the user chose or loaded are never overwritten, only offered an alternative.
+        bool advise = _advise, mayApply = LookIsOurs && !_adviceDeclined;
+        Advice? advice = null;
+        WalkerSettings? before = null;
 
         CancelButton.IsEnabled = true;
+        _analysis?.Working("Drawing…");
         StatusText.Text = "Generating…";
         var progress = new Progress<(int layer, int layers, double f)>(p =>
         {
@@ -545,6 +551,16 @@ public partial class MainWindow : Window
                     var overlay = Overlays.ImportanceOverlay(_img, _importance, landmarks);
                     _overlayBmpPending = Freeze(BitmapSource.Create(_img.Width, _img.Height, 96, 96, PixelFormats.Bgra32, null, overlay, _img.Width * 4));
                 }
+                if (advise)
+                {
+                    if (mayApply) PhotoAdvice.CopyLook(new WalkerSettings(), settings); // not on top of the last photo's advice
+                    advice = PhotoAdvice.For(PhotoSurvey.Measure(_img.Source, _importance!), settings);
+                    if (mayApply && advice.AutoApply && advice.Changes.Count > 0)
+                    {
+                        before = settings.Clone();
+                        advice.ApplyTo(settings);
+                    }
+                }
                 // The Photo view shows the photo as it will be drawn (background faded if asked).
                 var shown = PortraitGenerator.Prepare(_img.Source, _importance!, settings);
                 newImage = true;
@@ -558,6 +574,15 @@ public partial class MainWindow : Window
             if (newImportance) { _overlayBmp = _overlayBmpPending; if (info is not null) ImportanceInfo.Text = info; }
             if (cts.IsCancellationRequested) return;
 
+            if (advice is not null)
+            {
+                _advise = false;
+                _advice = advice;
+                _beforeAdvice = before;
+                _advisedLook = before is null ? null : settings.Clone();
+                if (mayApply) { PhotoAdvice.CopyLook(settings, _settings); RefreshSliders(); }
+            }
+            ShowAdvice();
             _drawing = drawing;
             await RenderFinishedAsync();
             ShowView();
@@ -579,7 +604,12 @@ public partial class MainWindow : Window
         finally
         {
             _gate.Release();
-            if (_cts == cts) CancelButton.IsEnabled = false;
+            if (_cts == cts)
+            {
+                CancelButton.IsEnabled = false;
+                if (cts.IsCancellationRequested || _drawing?.Settings.ToJson() != settings.ToJson()) _analysis?.Stopped();
+                else await AnalyseAsync();
+            }
         }
     }
 
@@ -754,6 +784,7 @@ public partial class MainWindow : Window
 
     async Task OpenPhoto(string path)
     {
+        if (path != _photoPath) { _advise = true; _adviceDeclined = false; _advice = null; _beforeAdvice = null; _beforeSuggestion = null; ShowAdvice(); }
         _photoPath = path;
         GettingStarted.Visibility = Visibility.Collapsed;
         SheetHolder.Visibility = SheetLabel.Visibility = ViewSwitch.Visibility = Visibility.Visible;
@@ -764,6 +795,120 @@ public partial class MainWindow : Window
     }
 
     async void Generate_Click(object sender, RoutedEventArgs e) { _debounce.Stop(); await GenerateAsync(); }
+
+    // ---- Advice --------------------------------------------------------------------
+    /// <summary>Look up advice at the next drawing: a new photo was opened, or the colour mode changed.</summary>
+    bool _advise;
+    /// <summary>The user undid the advice for this photo: only offer it from now on.</summary>
+    bool _adviceDeclined;
+    /// <summary>The settings came from a file: never change them, even if the look in it is the default one.</summary>
+    bool _loadedSettings;
+    Advice? _advice;
+    /// <summary>The look before advice was applied (for Undo), and the look it left (to notice later changes by hand).</summary>
+    WalkerSettings? _beforeAdvice, _advisedLook;
+
+    void ShowAdvice()
+    {
+        if (_advice is not { IsEmpty: false } advice) { AdviceCard.Visibility = Visibility.Collapsed; return; }
+        bool applied = advice.Changes.Count > 0 && advice.Matches(_settings);
+        AdviceTitle.Text = advice.Changes.Count == 0 ? "About this photo" : applied ? "Set up for this photo"
+            : _beforeAdvice is not null ? "Set up for this photo, then changed" : "Suggested for this photo";
+        // Applied: what it changed. Otherwise: what it would change from the settings as they are now.
+        var changes = applied ? advice.Changes.Select(c => $"{c.Spec.Label} {c.Spec.Format(c.From)} → {c.Spec.Format(c.To)}")
+            : advice.Changes.Where(c => Math.Abs(c.Spec.Get(_settings) - c.To) > 1e-6).Select(c => $"{c.Spec.Label} {c.Spec.Format(c.Spec.Get(_settings))} → {c.Spec.Format(c.To)}");
+        AdviceInfo.Text = string.Join("\n", changes.Concat(advice.Reasons).Concat(advice.Hints).Concat(advice.Problems).Select(l => "• " + l));
+        AdviceButton.Content = applied ? "Undo" : _beforeAdvice is not null ? "Set up again" : "Apply";
+        AdviceButton.Visibility = advice.Changes.Count == 0 || (applied && _beforeAdvice is null) ? Visibility.Collapsed : Visibility.Visible;
+        AdviceCard.Visibility = Visibility.Visible;
+    }
+
+    async void Advice_Click(object sender, RoutedEventArgs e)
+    {
+        if (_advice is null) return;
+        _debounce.Stop();
+        if (_advice.Matches(_settings) && _beforeAdvice is not null)
+        {
+            // Paper and pen may have been changed since: only the look goes back.
+            PhotoAdvice.CopyLook(_beforeAdvice, _settings);
+            _beforeAdvice = _advisedLook = null;
+            _adviceDeclined = true;
+        }
+        else
+        {
+            bool ours = LookIsOurs;
+            _beforeAdvice = _settings.Clone();
+            _advice.ApplyTo(_settings);
+            _advisedLook = ours ? _settings.Clone() : null;
+            _adviceDeclined = false;
+        }
+        _beforeSuggestion = null;
+        RefreshSliders();
+        await GenerateAsync();
+    }
+
+    /// <summary>
+    /// The look holds nothing the user chose: it is the default, or what advice made it. Only then may the next photo
+    /// start afresh; advice added on top of the user's own settings leaves them theirs.
+    /// </summary>
+    bool LookIsOurs => !_loadedSettings && (PhotoAdvice.IsDefaultLook(_settings) || (_advisedLook is { } last && PhotoAdvice.SameLook(_settings, last)));
+
+    // ---- Photo analysis ------------------------------------------------------------
+    AnalysisWindow? _analysis;
+    /// <summary>The settings before the last suggestion applied in the analysis window, and whether they were ours.</summary>
+    (WalkerSettings settings, WalkerSettings? advised)? _beforeSuggestion;
+
+    async void Analyse_Click(object sender, RoutedEventArgs e)
+    {
+        if (_photoPath is null) { StatusText.Text = "Open a photo first."; return; }
+        if (_analysis is null)
+        {
+            _analysis = new AnalysisWindow(this, ApplySuggestion, UndoSuggestion);
+            _analysis.Closed += (_, _) => _analysis = null;
+            _analysis.Show();
+        }
+        else _analysis.Activate();
+        // The analysis is of the settings as they are now, so draw them first if that hasn't been done.
+        if (_drawing is null || _drawing.SourcePath != _photoPath || _drawing.Settings.ToJson() != _settings.ToJson()) { _debounce.Stop(); await GenerateAsync(); }
+        else await AnalyseAsync();
+    }
+
+    /// <summary>Refresh the analysis window, if it is open, for the drawing just finished.</summary>
+    async Task AnalyseAsync()
+    {
+        if (_analysis is null || _photoPath is null || _drawing is not { } drawing || _img is null || _importance is not { } map) return;
+        var source = _img.Source;
+        string name = Path.GetFileName(_photoPath);
+        _analysis.Working("Analysing…");
+        try
+        {
+            var result = await Task.Run(() => PhotoAnalysis.Run(name, source, map, drawing));
+            // A newer drawing brings its own analysis.
+            if (ReferenceEquals(drawing, _drawing) && !CancelButton.IsEnabled) _analysis?.Show(result, _beforeSuggestion is not null, _beforeAdvice is not null);
+        }
+        catch (Exception ex) { _analysis?.Working("The analysis failed: " + ex.Message); }
+    }
+
+    async Task ApplySuggestion(Advice advice)
+    {
+        _debounce.Stop();
+        bool ours = LookIsOurs;
+        _beforeSuggestion = (_settings.Clone(), _advisedLook);
+        advice.ApplyTo(_settings);
+        _advisedLook = ours ? _settings.Clone() : null;
+        RefreshSliders();
+        await GenerateAsync();
+    }
+
+    async Task UndoSuggestion()
+    {
+        if (_beforeSuggestion is not { } before) return;
+        _debounce.Stop();
+        PhotoAdvice.CopyLook(before.settings, _settings);
+        _advisedLook = before.advised;
+        _beforeSuggestion = null;
+        RefreshSliders();
+        await GenerateAsync();
+    }
 
     // ---- Estimate ------------------------------------------------------------------
     WalkerSettings? _beforeEstimate;
@@ -987,6 +1132,7 @@ public partial class MainWindow : Window
     {
         if (!_ready || _suppress) return;
         _settings.Mode = ModeBox.SelectedIndex == 1 ? ColourMode.Cmyk : ColourMode.Mono;
+        _advise = true; // some advice is for one mode only
         SyncPickers();
         ScheduleRegen();
     }
@@ -1041,10 +1187,14 @@ public partial class MainWindow : Window
     void LoadSettings_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog { Filter = "Settings or plot log|*.json" };
-        if (dlg.ShowDialog(this) != true) return;
+        if (dlg.ShowDialog(this) == true) LoadSettings(dlg.FileName);
+    }
+
+    void LoadSettings(string path)
+    {
         try
         {
-            string json = File.ReadAllText(dlg.FileName);
+            string json = File.ReadAllText(path);
             // Accept a plot log too: take its "Settings" object and seed text.
             using var doc = System.Text.Json.JsonDocument.Parse(json);
             if (doc.RootElement.TryGetProperty("Settings", out var s))
@@ -1053,6 +1203,9 @@ public partial class MainWindow : Window
                 if (doc.RootElement.TryGetProperty("SeedText", out var seed)) { _suppress = true; SeedBox.Text = seed.GetString(); _suppress = false; }
             }
             else _settings = WalkerSettings.FromJson(json);
+            _loadedSettings = true;
+            _beforeSuggestion = null;
+            _beforeAdvice = _advisedLook = null; // nothing of the advice is left to undo
             RefreshSliders();
             ScheduleRegen();
         }
@@ -1069,6 +1222,9 @@ public partial class MainWindow : Window
             PenWidthMm = o.PenWidthMm, PenName = o.PenName, Plotter = o.Plotter, PenDownSpeed = o.PenDownSpeed, PlotAcceleration = o.PlotAcceleration,
             FaceFinder = o.FaceFinder, FaceParsing = o.FaceParsing,
         };
+        _loadedSettings = false;
+        _beforeSuggestion = null;
+        _beforeAdvice = _advisedLook = null;
         RefreshSliders();
         ScheduleRegen();
     }

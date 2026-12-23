@@ -236,6 +236,34 @@ public static class FaceImportance
         Feature(1, m => Cv2.Polylines(m, new[] { Pts(31, 35) }, false, white, Thick(0.5)));
         Feature(0.3, m => Cv2.Polylines(m, new[] { browL, browR }, false, white, Thick(0.5)));
 
+        // Eyes, irises and lips, for Colour strength. The iris is a disc.
+        Raster Soft(Action<Mat> draw)
+        {
+            using var m = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+            draw(m);
+            Cv2.GaussianBlur(m, m, new Size(0, 0), Math.Max(0.6, eyeWidth * 0.02));
+            using var f = new Mat();
+            m.ConvertTo(f, MatType.CV_32FC1, 1 / 255.0);
+            return new Raster(W, H, MatBytes.GetFloats(f));
+        }
+        using var eyeOpen = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.FillPoly(eyeOpen, new[] { eyeL, eyeR }, white);
+        using var irisDiscs = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        foreach (var c in IrisCentres(grey, [eyeL, eyeR], eyeWidth))
+            Cv2.Circle(irisDiscs, c, Math.Max(2, (int)Math.Round(eyeWidth * 0.23)), white, -1);
+        // The lid landmarks are often a few pixels off, so allow the iris a little beyond them.
+        using (var a = new Mat())
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * Math.Max(1, (int)(eyeWidth * 0.05)) + 1, 2 * Math.Max(1, (int)(eyeWidth * 0.05)) + 1)))
+        {
+            Cv2.Dilate(eyeOpen, a, k);
+            Cv2.BitwiseAnd(irisDiscs, a, irisDiscs);
+        }
+        var lipMask = Soft(m =>
+        {
+            if (parts is not null) { using var l = FaceParser.Mask(parts, FacePart.LipUpper, FacePart.LipLower); l.CopyTo(m); }
+            else { Cv2.FillPoly(m, new[] { mouthOut }, white); Cv2.FillPoly(m, new[] { Pts(60, 67) }, Scalar.All(0)); }
+        });
+
         // Catchlights stay un-inked. The walker also steers its line around them.
         using var protect = Catchlights(grey, [eyeL, eyeR], eyeWidth);
         using var protectF = new Mat();
@@ -271,6 +299,7 @@ public static class FaceImportance
         {
             Hair = hair, Flow = flow,
             Features = new Raster(W, H, MatBytes.GetFloats(features)), EyeWidth = eyeWidth,
+            Eyes = Soft(m => eyeOpen.CopyTo(m)), Iris = Soft(m => irisDiscs.CopyTo(m)), Lips = lipMask,
             Regions = ToneRegions(W, H, p, eyeWidth, oval, parts),
         };
     }
@@ -372,33 +401,87 @@ public static class FaceImportance
     }
 
     /// <summary>
+    /// The centre of each iris: a dark disc with something lighter on both sides (the white of the eye, or skin when
+    /// looking sideways). The darkest spot alone isn't enough: heavy lashes or shadow in a corner can be darker than
+    /// a blue iris. Both eyes look the same way, so the pair that agrees best is taken.
+    /// </summary>
+    static Point[] IrisCentres(Mat grey, Point[][] eyes, double eyeWidth)
+    {
+        using var smooth = new Mat();
+        Cv2.GaussianBlur(grey, smooth, new Size(0, 0), Math.Max(0.8, eyeWidth * 0.03));
+        double At(double x, double y) => smooth.At<byte>(Math.Clamp((int)Math.Round(y), 0, grey.Rows - 1), Math.Clamp((int)Math.Round(x), 0, grey.Cols - 1)) / 255.0;
+
+        const int Along = 21, Across = 7; // positions tried between the corners, and up and down
+        var scores = new double[eyes.Length][];
+        var places = new Point[eyes.Length][];
+        var seen = new Point2f[eyes.Length][]; // the same places relative to the eye, comparable between the two
+        for (int e = 0; e < eyes.Length; e++)
+        {
+            Point a = eyes[e][0], b = eyes[e][3]; // the corners
+            double w = Math.Max(4, Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y)));
+            double ux = (b.X - a.X) / w, uy = (b.Y - a.Y) / w, radius = 0.22 * w;
+            double my = eyes[e].Average(q => (q.X - a.X) * -uy + (q.Y - a.Y) * ux); // middle of the opening, off the corner line
+            scores[e] = new double[Along * Across]; places[e] = new Point[Along * Across]; seen[e] = new Point2f[Along * Across];
+            for (int i = 0; i < Along; i++)
+                for (int j = 0; j < Across; j++)
+                {
+                    double along = (0.25 + 0.5 * i / (Along - 1)) * w, across = my + (j - Across / 2) * 0.05 * w;
+                    double cx = a.X + ux * along - uy * across, cy = a.Y + uy * along + ux * across;
+                    // Average over the middle rows of the disc, which the lids don't cover.
+                    double inside = 0, left = 0, right = 0; int n = 0, m = 0;
+                    for (double v = -0.45; v <= 0.46; v += 0.15)
+                    {
+                        double half = Math.Sqrt(1 - v * v);
+                        for (double h = -0.8; h <= 0.81; h += 0.2) { inside += Px(h * half, v); n++; }
+                        for (double h = 1.2; h <= 1.61; h += 0.2) { left += Px(-h * half, v); right += Px(h * half, v); m++; }
+                    }
+                    double Px(double h, double v) => At(cx + (ux * h - uy * v) * radius, cy + (uy * h + ux * v) * radius);
+                    inside /= n; left /= m; right /= m;
+                    int k = i * Across + j;
+                    scores[e][k] = 0.7 * Math.Min(left, right) + 0.3 * Math.Max(left, right) - 1.3 * inside
+                        - 0.12 * Math.Pow((along / w - 0.5) / 0.25, 2); // people mostly look at the camera
+                    places[e][k] = new Point((int)Math.Round(cx), (int)Math.Round(cy));
+                    seen[e][k] = new Point2f((float)(along / w), (float)((across - my) / w));
+                }
+        }
+        if (eyes.Length != 2) return scores.Select((s, e) => places[e][Array.IndexOf(s, s.Max())]).ToArray();
+        int bestA = 0, bestB = 0; double best = double.NegativeInfinity;
+        for (int i = 0; i < scores[0].Length; i++)
+            for (int j = 0; j < scores[1].Length; j++)
+            {
+                double dx = seen[0][i].X - seen[1][j].X, dy = seen[0][i].Y - seen[1][j].Y;
+                double s = scores[0][i] + scores[1][j] - Math.Min(0.05, 4 * (dx * dx + dy * dy)); // limited: one eye's landmarks may be off
+                if (s > best) { best = s; bestA = i; bestB = j; }
+            }
+        return [places[0][bestA], places[1][bestB]];
+    }
+
+    /// <summary>
     /// Find the catchlight in each eye: a small spot that is bright relative to its surroundings, on the iris.
     /// A white top-hat (image minus its opening) keeps features smaller than the kernel, so most of the bright
     /// sclera drops out while the specular highlight remains. But in a narrow or large eye a wedge of white
     /// beside the iris can survive too, and be brighter than the highlight; so only spots within about an iris
-    /// radius of the iris centre (the darkest part of the eye, blurred) count. The landmark outline often sits a
+    /// radius of the iris centre (see IrisCentres) count. The landmark outline often sits a
     /// little low on the upper lid, where catchlights usually are, so the search reaches a little beyond it.
     /// Per eye, the strongest compact spot is kept if it stands out clearly; eyes without one get nothing.
     /// </summary>
     public static Mat Catchlights(Mat grey, Point[][] eyes, double eyeWidth)
     {
+        var irises = IrisCentres(grey, eyes, eyeWidth);
         var result = new Mat(grey.Rows, grey.Cols, MatType.CV_8UC1, Scalar.All(0));
         int k = Math.Max(3, (int)(eyeWidth * 0.3) | 1);
         using var kernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(k, k));
         using var tophat = new Mat();
         Cv2.MorphologyEx(grey, tophat, MorphTypes.TopHat, kernel);
         double maxArea = eyeWidth * eyeWidth * 0.06;
-        using var blurred = new Mat();
-        Cv2.GaussianBlur(grey, blurred, new Size(0, 0), Math.Max(1, eyeWidth * 0.12));
         int reach = Math.Max(1, (int)Math.Round(eyeWidth * 0.1));
         using var grow = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * reach + 1, 2 * reach + 1));
         int irisR = Math.Max(2, (int)Math.Round(eyeWidth * 0.22));
 
-        foreach (var eye in eyes)
+        foreach (var (eye, iris) in eyes.Zip(irises))
         {
             using var outline = new Mat(grey.Rows, grey.Cols, MatType.CV_8UC1, Scalar.All(0));
             Cv2.FillPoly(outline, new[] { eye }, Scalar.All(255));
-            Cv2.MinMaxLoc(blurred, out _, out _, out Point iris, out _, outline);
             // Where to look: near the iris, a little beyond the outline. Spots are cut out within the outline
             // plus that extra near the iris, and chosen by whether their centre is near the iris; the circle
             // doesn't cut a spot's shape.
@@ -424,11 +507,37 @@ public static class FaceImportance
                 int area = stats.At<int>(i, (int)ConnectedComponentsTypes.Area);
                 if (area > maxArea) continue;
                 double cx = cents.At<double>(i, 0) - iris.X, cy = cents.At<double>(i, 1) - iris.Y;
-                if (cx * cx + cy * cy > 1.2 * irisR * 1.2 * irisR) continue; // not on the iris
+                if (cx * cx + cy * cy > 0.95 * irisR * 0.95 * irisR) continue; // not on the iris
                 using var blob = new Mat();
                 Cv2.Compare(labels, Scalar.All(i), blob, CmpTypes.EQ);
                 Cv2.MinMaxLoc(tophat, out _, out double blobPeak, out _, out _, blob);
+                // Compact, and a large one (a window) near the middle: long or off-centre patches are the white of the eye.
+                int bw = stats.At<int>(i, 2), bh = stats.At<int>(i, 3);
+                if (area < 3 || (area > 4 && Math.Max(bw, bh) > 2.5 * Math.Min(bw, bh))) continue;
+                if (area > 0.008 * eyeWidth * eyeWidth && cx * cx + cy * cy > 0.7 * irisR * 0.7 * irisR) continue;
+                if (!DarkAround(i, labels, stats, cents)) continue;
                 if (blobPeak > bestScore) { bestScore = blobPeak; best = i; }
+            }
+            // A highlight sits on the dark of the iris or pupil, so it is darker on every side. A wedge of the white
+            // of the eye or a strip of lid has skin or more white on one side, and a pale streak in the iris hardly
+            // stands out. Two directions in eight may fail: a highlight can touch
+            // the lid, or have a second one next to it.
+            bool DarkAround(int i, Mat labels, Mat stats, Mat cents)
+            {
+                int x0 = stats.At<int>(i, 0), y0 = stats.At<int>(i, 1), w = stats.At<int>(i, 2), h = stats.At<int>(i, 3);
+                double sum = 0; int count = 0;
+                for (int y = y0; y < y0 + h; y++)
+                    for (int x = x0; x < x0 + w; x++)
+                        if (labels.At<int>(y, x) == i) { sum += grey.At<byte>(y, x); count++; }
+                double inside = sum / count, gap = Math.Max(2, eyeWidth * 0.045);
+                int fails = 0;
+                for (int d = 0; d < 8; d++)
+                {
+                    double c = Math.Cos(d * Math.PI / 4), s = Math.Sin(d * Math.PI / 4);
+                    int px = (int)Math.Round(cents.At<double>(i, 0) + c * (w / 2.0 + gap)), py = (int)Math.Round(cents.At<double>(i, 1) + s * (h / 2.0 + gap));
+                    if (px < 0 || py < 0 || px >= grey.Cols || py >= grey.Rows || inside - grey.At<byte>(py, px) < 12) fails++;
+                }
+                return fails <= 2;
             }
             if (best < 0) continue;
             using var keep = new Mat();

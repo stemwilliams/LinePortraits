@@ -18,6 +18,9 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
           --out name            output base name (default: <photo>_line)
           --scale n             preview pixels per working pixel (default 2)
           --layers a,b          preview only these pens (e.g. black); the SVG keeps all
+          --survey              measure the photo, print the advice for it, and exit
+          --analyse             after drawing, compare it with the photo and print suggestions (writes <out>_suggested.json)
+          --advice              apply the advice for this photo before drawing
           --estimate            first search tone settings that match the photo (writes <out>_estimate.json)
           --booklet file        write a proof booklet instead: file.pdf (print) or file.html (screen)
           --steps 3|5           values per setting in the booklet (default 5)
@@ -39,7 +42,7 @@ string importanceArg = "face";
 string outBase = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(photo))!, Path.GetFileNameWithoutExtension(photo) + "_line");
 double scale = 2;
 string[]? onlyLayers = null; // preview only these pens, e.g. "black" or "cyan,magenta"
-bool estimate = false;
+bool estimate = false, survey = false, advise = false, analyse = false;
 string? booklet = null;
 int steps = 5;
 string[]? bookletParams = null;
@@ -60,6 +63,9 @@ for (int i = 1; i < args.Length; i++)
         case "--out": outBase = Next(); break;
         case "--scale": scale = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--layers": onlyLayers = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); break;
+        case "--survey": survey = true; break;
+        case "--analyse": analyse = true; break;
+        case "--advice": advise = true; break;
         case "--estimate": estimate = true; break;
         case "--booklet": booklet = Next(); break;
         case "--steps": steps = int.Parse(Next(), CultureInfo.InvariantCulture); break;
@@ -106,6 +112,20 @@ if (Matting.Attach(img, importance) is { Length: > 0 } matteNote)
 else if (settings.BackgroundKeep < 1) Console.WriteLine("Warning: Background needs the matting model (models\\README.md); drawing the background.");
 if (importance.Protect is { } prot)
     Console.WriteLine($"Catchlights: {prot.Data.Count(v => v > 0.5f)} protected pixels");
+
+if (survey || advise)
+{
+    var facts = PhotoSurvey.Measure(img.Source, importance);
+    if (survey)
+        foreach (var (name, what) in PhotoSurvey.Facts)
+            Console.WriteLine($"  {name,-16} {(facts.TryGetValue(name, out double v) ? v.ToString("0.00", CultureInfo.InvariantCulture) : "-"),6}  {what}");
+    var advice = PhotoAdvice.For(facts, settings);
+    foreach (var c in advice.Changes) Console.WriteLine($"Advice: {c.Spec.Label} {c.Spec.Format(c.From)} -> {c.Spec.Format(c.To)}");
+    foreach (string line in advice.Reasons.Concat(advice.Hints).Concat(advice.Problems)) Console.WriteLine("Because: " + line);
+    if (advice.IsEmpty) Console.WriteLine("No advice for this photo.");
+    if (survey) return 0;
+    advice.ApplyTo(settings);
+}
 
 if (estimate)
 {
@@ -157,9 +177,17 @@ if (importance.Protect is { } pr && pr.Data.Any(v => v > 0.5f))
 foreach (var l in drawing.Layers)
     Console.WriteLine($"  {l.Ink.Name,-8} points {l.Points.Count,8:N0}  length {l.LengthPx,10:N0}px  completion {l.Completion:P0}  face share {l.FaceShare:P0} (target {l.FaceBudget:P0})  on bare paper {l.BarePx:N0}px");
 var tone = ToneScore.Measure(ToneScore.DrawingDarkness(drawing),
-    ToneScore.PhotoDarkness(PortraitGenerator.Prepare(img.Source, importance, settings)),
+    ToneScore.PhotoDarkness(PortraitGenerator.Target(img.Source, importance, settings)),
     importance.Regions ?? ToneScore.DefaultRegions(img.Width, img.Height));
 Console.WriteLine($"Tone error {tone.Score:F1} (0 = matches the photo)");
+if (analyse)
+{
+    var analysis = PhotoAnalysis.Run(Path.GetFileName(photo), img.Source, importance, drawing);
+    Console.WriteLine(analysis.ToText());
+    var suggested = settings.Clone();
+    analysis.ForDrawing.ApplyTo(suggested);
+    File.WriteAllText(outBase + "_suggested.json", suggested.ToJson());
+}
 var plotTime = PlotSimulator.Time(drawing);
 Console.WriteLine($"Plot time ≈ {PlotTiming.Duration(plotTime.TotalSeconds)} at {settings.PenDownSpeed:0}% speed ({plotTime.DrawMm / 1000:0} m of line" + (plotTime.PenChanges > 0 ? $", plus {plotTime.PenChanges} pen changes)" : ")"));
 if (PlotterSpec.Find(settings.Plotter).Check(settings, drawing.Width, drawing.Height) is { } fit) Console.WriteLine("Warning: " + fit);

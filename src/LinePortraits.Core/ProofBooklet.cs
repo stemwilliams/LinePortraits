@@ -36,7 +36,7 @@ public static class ProofBooklet
         nameof(WalkerSettings.Containment), nameof(WalkerSettings.PenRadius),
         nameof(WalkerSettings.ImportanceStrength), nameof(WalkerSettings.FeatureDetail), nameof(WalkerSettings.ToneSeparation), nameof(WalkerSettings.HideTrips), nameof(WalkerSettings.LineVariety), nameof(WalkerSettings.EdgeFollow),
         nameof(WalkerSettings.CatchlightMm), nameof(WalkerSettings.HairFlow),
-        nameof(WalkerSettings.BlackGeneration), nameof(WalkerSettings.LayerVariation),
+        nameof(WalkerSettings.BlackGeneration), nameof(WalkerSettings.ColourStrength), nameof(WalkerSettings.LayerVariation),
         nameof(WalkerSettings.BackgroundKeep),
     ];
 
@@ -104,9 +104,9 @@ public static class ProofBooklet
         var specs = Choose(baseSettings, importance, only);
         var regions = importance.Regions ?? ToneScore.DefaultRegions(image.Width, image.Height);
         // The photo as drawn depends on Background, which a page may vary.
-        var photos = new ConcurrentDictionary<double, float[]>();
+        var photos = new ConcurrentDictionary<(double, double), float[]>();
         float[] Photo(WalkerSettings s) =>
-            photos.GetOrAdd(importance.Foreground is null ? 1 : s.BackgroundKeep, _ => ToneScore.PhotoDarkness(PortraitGenerator.Prepare(image, importance, s)));
+            photos.GetOrAdd((importance.Foreground is null ? 1 : s.BackgroundKeep, s.ColourStrength), _ => ToneScore.PhotoDarkness(PortraitGenerator.Target(image, importance, s)));
 
         // Every (setting, value) to draw; the base drawing is shared by all pages.
         var jobs = new List<(ParamSpec? spec, double value, WalkerSettings s)> { (null, 0, baseSettings.Clone()) };
