@@ -21,6 +21,10 @@ public sealed class ImportanceMap
     public Raster? Eyes { get; init; }
     public Raster? Iris { get; init; }
     public Raster? Lips { get; init; }
+    /// <summary>The 68 face landmarks, in px. Null = no face.</summary>
+    public System.Numerics.Vector2[]? Landmarks { get; init; }
+    /// <summary>One face-part label per pixel, from face parsing. Null = not parsed.</summary>
+    public byte[]? Parts { get; init; }
     /// <summary>Width of an eye in px: the scale of the features.</summary>
     public double EyeWidth { get; init; }
     /// <summary>0..1 matte: 1 = the person, 0 = background (from portrait matting). Null = no matte.</summary>

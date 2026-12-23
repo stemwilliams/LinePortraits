@@ -51,6 +51,7 @@ public static class PortraitGenerator
         IProgress<(int layer, int layers, double fraction)>? progress = null,
         CancellationToken ct = default)
     {
+        if (settings.Mode == ColourMode.Minimal) throw new NotSupportedException("Minimal drawings are made by MinimalPortrait.");
         int seed = Seed.FromText(seedText);
         image = Prepare(image, importance, settings);
         var prepared = image;

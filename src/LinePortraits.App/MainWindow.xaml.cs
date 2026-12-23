@@ -21,6 +21,7 @@ public partial class MainWindow : Window
 
     WalkerSettings _settings = new();
     readonly List<(ParamSpec spec, Slider slider, TextBlock value)> _sliders = [];
+    readonly Dictionary<Slider, UIElement> _sliderHeads = [];
     bool _ready, _suppress;
 
     string? _photoPath;
@@ -72,10 +73,10 @@ public partial class MainWindow : Window
     void BuildSliders()
     {
         _section = QuickPanel;
-        foreach (var property in Quick) AddSlider(Specs.First(s => s.Property == property));
+        foreach (var property in Quick.Prepend(nameof(WalkerSettings.MinimalDetail))) AddSlider(Specs.First(s => s.Property == property));
 
         string? group = null;
-        foreach (var spec in Specs)
+        foreach (var spec in Specs.Where(s => s.Group != "Minimal")) // its one slider is always at the top
         {
             if (spec.Group != group)
             {
@@ -159,6 +160,7 @@ public partial class MainWindow : Window
             _section.Children.Add(head);
             _section.Children.Add(slider);
             _sliders.Add((spec, slider, value));
+            _sliderHeads[slider] = head;
         }
     }
 
@@ -201,7 +203,7 @@ public partial class MainWindow : Window
             slider.Value = spec.Get(_settings) * spec.Unit;
             value.Text = Format(spec);
         }
-        ModeBox.SelectedIndex = _settings.Mode == ColourMode.Cmyk ? 1 : 0;
+        ModeBox.SelectedIndex = (int)_settings.Mode; // the list is in the order of the enum
         _suppress = false;
         SyncPickers();
         UpdateSheet();
@@ -294,7 +296,8 @@ public partial class MainWindow : Window
 
     // ---- Importance map and face model choosers -------------------------------------------
     ComboBox ImportanceBox = null!;
-    TextBlock ImportanceInfo = null!;
+    TextBlock ImportanceInfo = null!, ImportanceLabel = null!;
+    bool _makingBooklet;
     Expander ModelsExpander = null!;
     readonly StackPanel ModelsPanel = new();
     ComboBox? _finderBox, _parsingBox;
@@ -307,7 +310,7 @@ public partial class MainWindow : Window
         ImportanceBox.SelectedIndex = 0;
         ImportanceBox.SelectionChanged += ImportanceBox_SelectionChanged;
         ImportanceInfo = new TextBlock { Style = (Style)FindResource("Note"), Margin = new Thickness(0, 0, 0, 4) };
-        _section.Children.Add(FieldLabel("Importance map"));
+        _section.Children.Add(ImportanceLabel = FieldLabel("Importance map"));
         _section.Children.Add(ImportanceBox);
         _section.Children.Add(ImportanceInfo);
         BuildModelPickers();
@@ -374,16 +377,41 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Point the paper, pen and plotter lists at the current settings.</summary>
+    bool Minimal => _settings.Mode == ColourMode.Minimal;
+
+    /// <summary>
+    /// Show only the controls that do something in this mode. Minimal has one setting of its own; it uses the face
+    /// models, paper, pen and plotter, but not the walker's settings, the seed, or anything that compares tones.
+    /// </summary>
+    void ShowWhatApplies()
+    {
+        static Visibility If(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+        bool minimal = Minimal;
+        foreach (var (name, section) in _sections)
+        {
+            bool show = name switch { "Colour" => _settings.Mode == ColourMode.Cmyk, "Walk" or "Tone" => !minimal, _ => true };
+            section.Visibility = If(show);
+            ((UIElement)ParamPanel.Children[ParamPanel.Children.IndexOf(section) - 1]).Visibility = If(show); // its rule
+        }
+        foreach (var (spec, slider, _) in _sliders)
+        {
+            bool show = spec.Group == "Minimal" ? minimal
+                : !minimal || spec.Group == "Plotter" || (spec.Group == "Paper & pen" && spec.Property != nameof(WalkerSettings.WorkingSize));
+            slider.Visibility = _sliderHeads[slider].Visibility = If(show);
+        }
+        if (ImportanceBox is not null) ImportanceBox.Visibility = ImportanceLabel.Visibility = If(!minimal);
+        SeedBox.Visibility = SeedLabel.Visibility = EstimateButton.Visibility = If(!minimal);
+        EstimateCard.Visibility = If(!minimal && _beforeEstimate is not null);
+        AnalyseButton.IsEnabled = !minimal;
+        BookletButton.IsEnabled = !minimal && !_makingBooklet;
+        AnalyseButton.Header = minimal ? "Photo analysis (Mono and CMYK)" : "Photo analysis…";
+        BookletButton.Header = minimal ? "Proof booklet (Mono and CMYK)" : "Proof booklet…";
+    }
+
     void SyncPickers()
     {
         SyncModelPickers();
-        // The Colour settings only apply to CMYK.
-        if (_sections.TryGetValue("Colour", out var colour))
-        {
-            var show = _settings.Mode == ColourMode.Cmyk ? Visibility.Visible : Visibility.Collapsed;
-            colour.Visibility = show;
-            ((UIElement)ParamPanel.Children[ParamPanel.Children.IndexOf(colour) - 1]).Visibility = show; // its rule
-        }
+        ShowWhatApplies();
         if (_paperBox is null || _plotterBox is null) return;
         bool was = _suppress;
         _suppress = true;
@@ -490,12 +518,13 @@ public partial class MainWindow : Window
 
         var settings = _settings.Clone();
         string seedText = SeedBox.Text;
-        int impMode = ImportanceBox.SelectedIndex;
+        bool minimal = settings.Mode == ColourMode.Minimal;
+        int impMode = minimal ? 0 : ImportanceBox.SelectedIndex; // Minimal is built on the face
         string path = _photoPath;
         string? png = _importancePng;
         // Advice goes in by itself only while the look is untouched (or is still what advice made it for the last
         // photo): settings the user chose or loaded are never overwritten, only offered an alternative.
-        bool advise = _advise, mayApply = LookIsOurs && !_adviceDeclined;
+        bool advise = _advise && !minimal, mayApply = LookIsOurs && !_adviceDeclined;
         Advice? advice = null;
         WalkerSettings? before = null;
 
@@ -506,7 +535,7 @@ public partial class MainWindow : Window
         {
             if (cts.IsCancellationRequested) return;
             Progress.Value = (p.layer + Math.Min(1, p.f)) / p.layers;
-            StatusText.Text = p.layers > 1 ? $"Walking pen {p.layer + 1} of {p.layers}…" : "Walking…";
+            StatusText.Text = p.layers > 1 ? $"Walking pen {p.layer + 1} of {p.layers}…" : minimal ? "Drawing…" : "Walking…";
         });
 
         await _gate.WaitAsync();
@@ -519,13 +548,13 @@ public partial class MainWindow : Window
 
             var drawing = await Task.Run(() =>
             {
-                if (_img is null || _img.Path != path || Math.Max(_img.Width, _img.Height) != settings.WorkingSize)
+                if (_img is null || _img.Path != path || Math.Max(_img.Width, _img.Height) != settings.DrawingSize)
                 {
                     _img?.Dispose();
-                    _img = ImageLoader.Load(path, settings.WorkingSize);
+                    _img = ImageLoader.Load(path, settings.DrawingSize);
                     newImage = true;
                 }
-                string key = $"{path}|{settings.WorkingSize}|{impMode}|{png}|{settings.FaceFinder}|{settings.FaceParsing}";
+                string key = $"{path}|{settings.DrawingSize}|{impMode}|{png}|{settings.FaceFinder}|{settings.FaceParsing}";
                 if (key != _importanceKey || _importance is null)
                 {
                     OpenCvSharp.Point2f[] landmarks = [];
@@ -567,7 +596,8 @@ public partial class MainWindow : Window
                 _photoBmpPending = Freeze(BitmapSource.Create(_img.Width, _img.Height, 96, 96, PixelFormats.Bgra32, null,
                     ReferenceEquals(shown, _img.Source) ? _img.ToBgra() : ToBgra(shown), _img.Width * 4));
 
-                return PortraitGenerator.Generate(_img.Source, _importance!, settings, seedText, path, progress, cts.Token);
+                return minimal ? MinimalPortrait.Generate(_img.Source, _importance!, settings, seedText, path, progress, cts.Token)
+                    : PortraitGenerator.Generate(_img.Source, _importance!, settings, seedText, path, progress, cts.Token);
             }, cts.Token);
 
             if (newImage) _photoBmp = _photoBmpPending;
@@ -597,6 +627,13 @@ public partial class MainWindow : Window
             UpdateStats();
         }
         catch (OperationCanceledException) { }
+        catch (MinimalNotPossibleException ex)
+        {
+            // Nothing to show for this photo: don't leave another drawing up, or let it be exported under this name.
+            if (cts.IsCancellationRequested) return;
+            ClearDrawing();
+            StatusText.Text = ex.Message;
+        }
         catch (Exception ex)
         {
             StatusText.Text = "Error: " + ex.Message;
@@ -614,6 +651,19 @@ public partial class MainWindow : Window
     }
 
     BitmapSource? _photoBmpPending, _overlayBmpPending;
+
+    void ClearDrawing()
+    {
+        _drawing = null; _renderer = null; _drawBmp = null; _timing = null; _timedDrawing = null;
+        _photoBmp = _photoBmpPending; _overlayBmp = _overlayBmpPending;
+        ThumbImage.Source = null;
+        PlayBar.Visibility = ThumbCard.Visibility = Visibility.Collapsed;
+        ExportButton.IsEnabled = false;
+        ViewPhoto.IsChecked = true;
+        ShowView(); UpdateSheet(); UpdatePlotInfo();
+        _statsText.Text = "No drawing.";
+        Progress.Value = 0;
+    }
 
     static BitmapSource Freeze(BitmapSource b) { b.Freeze(); return b; }
 
@@ -657,6 +707,12 @@ public partial class MainWindow : Window
     {
         if (_drawing is null) return;
         var layout = PageLayout.Fit(_drawing.Settings, _drawing.Width, _drawing.Height);
+        if (_drawing.Settings.Mode == ColourMode.Minimal)
+        {
+            var line = _drawing.Layers[0];
+            _statsText.Text = $"{line.LengthPx * layout.MmPerPx / 1000:F1} m of line, {line.FaceShare:P0} of it in the face";
+            return;
+        }
         var lines = _drawing.Layers.Select(l =>
             $"{l.Ink.Name,-8}{l.LengthPx * layout.MmPerPx / 1000,6:F1} m  {l.Completion,4:P0} done  face {l.FaceShare,4:P0}");
         _statsText.Text = string.Join("\n", lines) +
@@ -809,7 +865,7 @@ public partial class MainWindow : Window
 
     void ShowAdvice()
     {
-        if (_advice is not { IsEmpty: false } advice) { AdviceCard.Visibility = Visibility.Collapsed; return; }
+        if (Minimal || _advice is not { IsEmpty: false } advice) { AdviceCard.Visibility = Visibility.Collapsed; return; }
         bool applied = advice.Changes.Count > 0 && advice.Matches(_settings);
         AdviceTitle.Text = advice.Changes.Count == 0 ? "About this photo" : applied ? "Set up for this photo"
             : _beforeAdvice is not null ? "Set up for this photo, then changed" : "Suggested for this photo";
@@ -875,6 +931,11 @@ public partial class MainWindow : Window
     /// <summary>Refresh the analysis window, if it is open, for the drawing just finished.</summary>
     async Task AnalyseAsync()
     {
+        if (_analysis is not null && _drawing?.Settings.Mode == ColourMode.Minimal)
+        {
+            _analysis.Working("The analysis compares tones with the photo, which a Minimal drawing doesn't try to match. Switch to Mono or CMYK.");
+            return;
+        }
         if (_analysis is null || _photoPath is null || _drawing is not { } drawing || _img is null || _importance is not { } map) return;
         var source = _img.Source;
         string name = Path.GetFileName(_photoPath);
@@ -1019,7 +1080,8 @@ public partial class MainWindow : Window
         var importance = _importance;
 
         CancelButton.IsEnabled = true;
-        BookletButton.IsEnabled = false;
+        _makingBooklet = true;
+        ShowWhatApplies();
         var progress = new Progress<(int done, int total, string stage)>(p =>
         {
             if (cts.IsCancellationRequested) return;
@@ -1049,7 +1111,8 @@ public partial class MainWindow : Window
         finally
         {
             _gate.Release();
-            BookletButton.IsEnabled = true;
+            _makingBooklet = false;
+            ShowWhatApplies();
             if (_cts == cts) CancelButton.IsEnabled = false;
         }
     }
@@ -1131,9 +1194,10 @@ public partial class MainWindow : Window
     void ModeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || _suppress) return;
-        _settings.Mode = ModeBox.SelectedIndex == 1 ? ColourMode.Cmyk : ColourMode.Mono;
+        _settings.Mode = (ColourMode)Math.Max(0, ModeBox.SelectedIndex);
         _advise = true; // some advice is for one mode only
         SyncPickers();
+        ShowAdvice();
         ScheduleRegen();
     }
 

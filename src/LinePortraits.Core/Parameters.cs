@@ -29,6 +29,7 @@ public static class Parameters
 {
     public static readonly (string Group, string About)[] Groups =
     [
+        ("Minimal", "Minimal mode only. It keeps the lines and deep shadows that carry the likeness and leaves lit skin as bare paper. Of the other settings, only the face models, the paper and pen and the plotter apply to it."),
         ("Walk", "How the line moves: step length, turning and steering. These set the character of the scribble."),
         ("Tone", "How much ink goes where. These set how dark the drawing is and how closely it follows the photo's tones."),
         ("Face", "How the face is treated differently from the rest. They need an importance map (Face landmarks or Edge density)."),
@@ -39,6 +40,12 @@ public static class Parameters
 
     public static readonly ParamSpec[] All =
     [
+        // ---- Minimal
+        new("Minimal", nameof(WalkerSettings.MinimalDetail), "Detail", 0, 1,
+            "How much of the photo is kept, from the fewest marks to soft shading as well.",
+            "Eyes, mouth, hair and outline, with the skin left white. Quicker to plot.",
+            "Fuller lips and hair, creases, and light strokes that model the cheeks and jaw. Can look busier."),
+
         // ---- Walk
         new("Walk", nameof(WalkerSettings.BaseStep), "Base step", 0.5, 5,
             "Length of each step of the line, in working pixels. Dark areas shorten it, light areas lengthen it.",

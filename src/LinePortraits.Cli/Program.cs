@@ -11,7 +11,8 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
     Console.WriteLine("""
         Usage: LinePortraits.Cli <photo> [options]
           --seed "text"         message the drawing is seeded from (default: file name)
-          --mode mono|cmyk      default mono
+          --mode X              mono (default) | cmyk | minimal (only the lines and deep shadows)
+          --detail 0..1         how much a minimal drawing keeps (default 0.3)
           --settings file.json  walker settings (as saved by the app); later options override it
           --importance X        face (default) | edges | none | path to a greyscale PNG
           --strength 0..1       legibility dial
@@ -57,6 +58,7 @@ for (int i = 1; i < args.Length; i++)
     {
         case "--seed": seedText = Next(); break;
         case "--mode": settings.Mode = Enum.Parse<ColourMode>(Next(), ignoreCase: true); break;
+        case "--detail": settings.MinimalDetail = double.Parse(Next(), CultureInfo.InvariantCulture); break;
         case "--settings": settings = WalkerSettings.FromJson(File.ReadAllText(Next())); break;
         case "--importance": importanceArg = Next(); break;
         case "--strength": settings.ImportanceStrength = double.Parse(Next(), CultureInfo.InvariantCulture); break;
@@ -79,8 +81,14 @@ for (int i = 1; i < args.Length; i++)
     }
 }
 
+bool minimal = settings.Mode == ColourMode.Minimal;
+if (minimal && (estimate || survey || advise || analyse || booklet is not null))
+{
+    Console.Error.WriteLine("--estimate, --survey, --advice, --analyse and --booklet compare tone with the photo, which a minimal drawing doesn't try to match. Use them with --mode mono or cmyk.");
+    return 1;
+}
 var sw = Stopwatch.StartNew();
-using var img = ImageLoader.Load(photo, settings.WorkingSize);
+using var img = ImageLoader.Load(photo, settings.DrawingSize);
 Console.WriteLine($"Loaded {photo} at {img.Width}x{img.Height}");
 
 ImportanceMap importance;
@@ -152,12 +160,18 @@ if (booklet is not null)
 }
 
 int lastPct = -1;
-var drawing =PortraitGenerator.Generate(img.Source, importance, settings, seedText, photo,
-    new ConsoleProgress(p =>
-    {
-        int pct = (int)(100 * (p.layer + Math.Min(1, p.f)) / p.layers);
-        if (pct != lastPct && pct % 10 == 0) { lastPct = pct; Console.Write($"{pct}% "); }
-    }));
+var progress = new ConsoleProgress(p =>
+{
+    int pct = (int)(100 * (p.layer + Math.Min(1, p.f)) / p.layers);
+    if (pct != lastPct && pct % 10 == 0) { lastPct = pct; Console.Write($"{pct}% "); }
+});
+Drawing drawing;
+try
+{
+    drawing = minimal ? MinimalPortrait.Generate(img.Source, importance, settings, seedText, photo, progress)
+        : PortraitGenerator.Generate(img.Source, importance, settings, seedText, photo, progress);
+}
+catch (MinimalNotPossibleException ex) { Console.Error.WriteLine(ex.Message); return 1; }
 Console.WriteLine();
 
 if (importance.Protect is { } pr && pr.Data.Any(v => v > 0.5f))
@@ -176,10 +190,13 @@ if (importance.Protect is { } pr && pr.Data.Any(v => v > 0.5f))
 
 foreach (var l in drawing.Layers)
     Console.WriteLine($"  {l.Ink.Name,-8} points {l.Points.Count,8:N0}  length {l.LengthPx,10:N0}px  completion {l.Completion:P0}  face share {l.FaceShare:P0} (target {l.FaceBudget:P0})  on bare paper {l.BarePx:N0}px");
-var tone = ToneScore.Measure(ToneScore.DrawingDarkness(drawing),
-    ToneScore.PhotoDarkness(PortraitGenerator.Target(img.Source, importance, settings)),
-    importance.Regions ?? ToneScore.DefaultRegions(img.Width, img.Height));
-Console.WriteLine($"Tone error {tone.Score:F1} (0 = matches the photo)");
+if (!minimal)
+{
+    var tone = ToneScore.Measure(ToneScore.DrawingDarkness(drawing),
+        ToneScore.PhotoDarkness(PortraitGenerator.Target(img.Source, importance, settings)),
+        importance.Regions ?? ToneScore.DefaultRegions(img.Width, img.Height));
+    Console.WriteLine($"Tone error {tone.Score:F1} (0 = matches the photo)");
+}
 if (analyse)
 {
     var analysis = PhotoAnalysis.Run(Path.GetFileName(photo), img.Source, importance, drawing);

@@ -298,6 +298,7 @@ public static class FaceImportance
             parts is null ? "face-landmarks" : "face-parts")
         {
             Hair = hair, Flow = flow,
+            Landmarks = p.Select(q => new System.Numerics.Vector2(q.X, q.Y)).ToArray(), Parts = parts is null ? null : MatBytes.Get(parts),
             Features = new Raster(W, H, MatBytes.GetFloats(features)), EyeWidth = eyeWidth,
             Eyes = Soft(m => eyeOpen.CopyTo(m)), Iris = Soft(m => irisDiscs.CopyTo(m)), Lips = lipMask,
             Regions = ToneRegions(W, H, p, eyeWidth, oval, parts),

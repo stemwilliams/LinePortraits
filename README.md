@@ -1,6 +1,6 @@
 # Line Portraits
 
-A Windows desktop app that redraws a portrait photo as **one continuous line per pen**, ready for a pen plotter (AxiDraw). It is inspired by the work of Spongenuity (Samer Dabra). In mono mode it draws with one black pen; in CMYK mode it draws four separate lines, plotted cyan, magenta, yellow, then black.
+A Windows desktop app that redraws a portrait photo as **one continuous line per pen**, ready for a pen plotter (AxiDraw). It is inspired by the work of Spongenuity (Samer Dabra). In mono mode it draws with one black pen; in CMYK mode it draws four separate lines, plotted cyan, magenta, yellow, then black. Minimal mode draws only the lines and deep shadows that make the likeness, in one black line.
 
 The line is a momentum-driven random walk. It scribbles densely where the image is dark and sweeps across light areas, and it stops on its own once the drawing is complete. A face importance map puts finer detail into the eyes, brows and mouth, and keeps the catchlights in the eyes white.
 
@@ -24,7 +24,7 @@ Requires the .NET 9 SDK on Windows.
 | Project | What it does |
 |---|---|
 | `LinePortraits.Core` | The engine, with no dependencies: walker, CMYK separation, ink-multiply preview renderer, SVG export, seeding |
-| `LinePortraits.Vision` | OpenCvSharp and ONNX Runtime: photo loading, face landmarks (Haar + FacemarkLBF, 68 points), face parsing (skin, features, hair, clothes), background matting (MODNet), importance map, catchlights, overlays, proof booklet writer (PDF and HTML) |
+| `LinePortraits.Vision` | OpenCvSharp and ONNX Runtime: photo loading, Minimal mode, face landmarks (Haar + FacemarkLBF, 68 points), face parsing (skin, features, hair, clothes), background matting (MODNet), importance map, catchlights, overlays, proof booklet writer (PDF and HTML) |
 | `LinePortraits.App` | WPF window: sliders, replay, Drawing / Photo / Importance views, thumbnail test, export, help. Every slider's range and help text lives in `Parameters.cs` (in Core), which also builds the Help window and the proof booklet's pages. |
 | `LinePortraits.Cli` | Batch and reproducible renders without the window |
 
@@ -60,6 +60,17 @@ At each step, with *d* = un-inked darkness under the pen and *w* = importance ×
 - **Features** (*Feature detail*, needs a face): before drawing, the contrast around the eyes, nostrils and mouth is raised, so they stand out from the skin. Once the tone is done, the darkest pen finishes by going over the dark lines the photo has there (lids, lip line, nostrils), found as crests of darkness and followed as strokes, up to four or five passes on the strongest. It finishes one feature before moving to the next, and travels between them under existing shading where it can, so it is still one continuous line.
 - **Catchlights:** small bright highlights in each eye are found relative to their surroundings. The line steers around them, keeping a white spot at least *Catchlight size* across.
 - **Stopping:** when the remaining darkness falls below *Stop at remaining*, or *Max path length* is spent.
+
+## Minimal mode
+
+**Minimal**, next to Mono and CMYK (`--mode minimal` on the command line), keeps what carries the likeness and leaves lit skin as bare paper. It doesn't use the walker, and doesn't try to match the photo's tone:
+
+1. **Ink map.** The face parts and landmarks say where everything is; the photo itself says what to draw: lines (darker than what is right beside them), dark shapes (darker than their wider surroundings) and deep shadows, with the exposure judged from the face's own range. Hair is judged by its own lights and darks, so fair and grey hair get strands too. Clothes get a collar and an outline; the background is never drawn.
+2. **Strokes.** Evenly spaced strokes follow the edges in the features and the form or strands elsewhere, closer together where there is more ink. The spacing follows the pen width.
+3. **Bridges.** Separate marks are connected along the natural lines of a face: side of the nose, smile line, edge of the lips, jaw. Marks not worth their connection are dropped.
+4. **One line.** The strokes are ordered to keep the travel between them short, joined with round turns, and smoothed, least at the eyes.
+
+*Detail* is its only setting, from the fewest marks to soft shading on the cheeks. It needs a face and the face-parsing model, and always works at 1500 px. Nothing in it is random, so the seed message has no effect; advice, analysis, *Estimate tone settings* and the booklet compare tones, so they are for Mono and CMYK. At A4 with a 0.2 mm pen the six test photos took 5–18 m of line and an estimated 2–6 minutes to plot. The code is in `MinimalPortrait.cs` in Vision.
 
 ## Estimating tone settings
 
@@ -200,7 +211,8 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 | Option | Meaning |
 |---|---|
 | `--seed "text"` | Seed message (default: the file name) |
-| `--mode mono\|cmyk` | Colour mode |
+| `--mode mono\|cmyk\|minimal` | Drawing mode |
+| `--detail 0..1` | How much a minimal drawing keeps (default 0.3) |
 | `--settings file.json` | Settings file saved by the app |
 | `--importance face\|edges\|none\|map.png` | Importance source |
 | `--strength 0..1` | Legibility dial |
@@ -219,6 +231,7 @@ dotnet run --project src/LinePortraits.Cli -- photo.jpg --seed "hello" --mode cm
 
 ## Known limitations
 
+- Minimal mode: where hair fades into a white background, a loose piece of outline can be left beside it, and a joining line can still cross a cheek. A small change of *Detail* usually moves such a line.
 - The pupils come out lighter than the photo: about 78–80% ink in CMYK and 74–77% in mono, against 90% on the test photo. The eyelids now match it (CMYK, ten seeds: 52% and 70.5% against 51% and 70%; mono: 45% and 68%). Single seeds still vary by several points.
 - With default settings the face comes out lighter than the photo: about 52% ink in CMYK and 48.5% in mono, against 56% on the test photo. *Estimate tone settings* fixes most of this.
 - Small rings are sometimes traced over and over, mostly in dense areas such as hair. The lap limit reduces them but doesn't remove them.

@@ -58,14 +58,15 @@ public sealed class HelpWindow : Window
 
         doc.Blocks.Add(H1("Line Portraits"));
         doc.Blocks.Add(P("Redraws a portrait photo as one continuous line per pen, ready for a pen plotter. " +
-                         "In Mono mode it draws one black line; in CMYK mode four lines (cyan, magenta, yellow, black) are plotted on top of each other."));
+                         "In Mono mode it draws one black line; in CMYK mode four lines (cyan, magenta, yellow, black) are plotted on top of each other. " +
+                         "Minimal mode draws only the lines and deep shadows that make the likeness, in one black line."));
 
         // Getting started
         doc.Blocks.Add(H2("Getting started"));
         doc.Blocks.Add(Steps(
             "Open a photo: Open photo… (Ctrl+O), or drop an image file on the window. A front-facing portrait with good light works best.",
             "Wait for the first drawing. With “Redraw on every change” ticked (bottom left), it redraws half a second after every change; Redraw (Ctrl+Enter) does it by hand.",
-            "Choose Mono or CMYK at the top of the panel.",
+            "Choose Mono, CMYK or Minimal at the top of the panel. The steps about advice, tone and seed messages are for Mono and CMYK.",
             "Check the face was found: the note in the Face section says so, and the Importance view (top centre) shows it (bright = important, cyan dots = protected catchlights).",
             "Read the card above the Estimate button: it says how the settings were adapted to this photo, and why. Undo puts them back.",
             "Under Paper & pen, pick your paper size, a border in cm and your pen from the lists, so the tone of the plot matches the preview; under Plotter, pick your AxiDraw.",
@@ -79,6 +80,7 @@ public sealed class HelpWindow : Window
         doc.Blocks.Add(H2("Controls"));
         doc.Blocks.Add(Term("Seed message", "Any text. The same photo, settings and message always give the same drawing; change it for a different one."));
         doc.Blocks.Add(Term("Mono and CMYK", "Mono: one black pen, drawn from the photo's brightness. CMYK: the photo is split into four pens; each walks its own continuous line."));
+        doc.Blocks.Add(Term("Minimal", "One black line that keeps only what makes the likeness: the dark shapes of the eyes, brows, nose and mouth, creases, the hair in long strands, and the outline. Lit skin stays white paper. It is much quicker to plot than Mono, and takes a few seconds to draw. Its one setting, Detail, goes from the fewest marks to soft shading on the cheeks. It needs a face, with the face-parsing model installed, and works best on a fairly large, evenly lit one. It doesn't match the photo's tone and has no randomness, so the panel hides the tone settings and the seed message, and advice, analysis, Estimate and the booklet are for Mono and CMYK only. The background is never drawn. Export, simulation and movies work as usual."));
         doc.Blocks.Add(Term("Importance map", "In the Face section. Which areas get more care. Face landmarks finds the face, eyes, brows, nose and mouth (it needs the model files in the models folder; see Face models), and falls back to Edge density if no face is found. If the optional face-parsing model is installed, it also outlines the skin exactly and separates hair, ears, neck and clothes (the note under the menu says so), and the hair is drawn with strokes that follow the strands (see Hair flow). Edge density marks busy, detailed areas. None draws everything alike. Load greyscale PNG uses your own map: white = important."));
         doc.Blocks.Add(Term("Face models", "In the Face section, under Importance map: which model does each job, listed best first; models that aren't installed are greyed out. Auto, the default, uses the best installed. Face finder: YuNet (best) also finds turned, tilted and dimly lit faces; the Haar cascade only reliably finds straight-on, evenly lit ones. Try the other one if the note says no face was found. Face parsing: BiSeNet ResNet34 (best) is a little more accurate at hair edges, ears and the neck, and a little slower; ResNet18 is quicker; Off uses the landmarks alone, with no exact skin outline and no hair strokes. Hover over a model for details. The choice is saved with your settings, and the log records which models were used."));
         doc.Blocks.Add(Term("Advice for a photo", "When you open a photo, or switch between Mono and CMYK, the app measures it (tone of the skin and hair, shadows, darkness round the eyes, background, size of the face) and looks for rules that fit in advice\\photo-advice.json, beside the app. If you haven't changed any style settings, the advice is applied before the first drawing; settings you chose or loaded are never overwritten, only offered an Apply button. Undo goes back to the settings from before. Paper, pen and plotter are never touched. The rules come from photos that went wrong before, so they are a starting point, not a verdict. The file is read again for every photo, so new rules work straight away; set autoApply to false in it if you only want suggestions."));
@@ -128,6 +130,7 @@ public sealed class HelpWindow : Window
         doc.Blocks.Add(Term("has dull, dead eyes", "Raise Catchlight size, and check the Importance overlay shows cyan dots in the eyes."));
         doc.Blocks.Add(Term("has black eyes or lips, or fair hair that comes out dark, in CMYK", "Raise Colour strength. Lower Feature detail for lighter eye make-up, and check Density: at 2 everything goes on twice."));
         doc.Blocks.Add(Term("is muddy in CMYK", "Lower Black generation for more colour, or raise it for cleaner shadows."));
+        doc.Blocks.Add(Term("has too little or too much in it, in Minimal", "Raise Detail for more shading and creases, or lower it for a cleaner drawing. A finer pen fits more strokes into the hair and shadows. If a line crosses a cheek, a small change of Detail usually moves it."));
         doc.Blocks.Add(Term("takes too long", "To generate: lower Working size, or raise Base step. To plot: raise Line variety, or lower Density or Background."));
 
         // Shortcuts

@@ -53,7 +53,7 @@
                     <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Content="&#xE712;" Click="More_Click" Margin="6,0,0,0" ToolTip="More: photo analysis, proof booklet, preview picture, settings files" AutomationProperties.Name="More">
                         <Button.ContextMenu>
                             <ContextMenu FontFamily="Segoe UI" FontSize="13">
-                                <MenuItem Header="Photo analysis…" Click="Analyse_Click"
+                                <MenuItem x:Name="AnalyseButton" Header="Photo analysis…" Click="Analyse_Click"
                                           ToolTip="What the photo is like, where the drawing is lighter or darker than it, and settings to try, with an Apply button."/>
                                 <MenuItem x:Name="BookletButton" Header="Proof booklet…" Click="Booklet_Click"
                                           ToolTip="Draws the photo with each style setting varied in turn (everything else as now) and collects the drawings into a booklet: a PDF to print, or an HTML page to browse on screen. A few minutes."/>
@@ -85,9 +85,10 @@
                         <ListBox x:Name="ModeBox" Style="{StaticResource SegmentList}" SelectionChanged="ModeBox_SelectionChanged" SelectedIndex="0">
                             <ListBoxItem Content="Mono" ToolTip="One black pen: a single continuous line."/>
                             <ListBoxItem Content="CMYK" ToolTip="Four pens, cyan, magenta, yellow and black: one line each, plotted on top of each other."/>
+                            <ListBoxItem Content="Minimal" ToolTip="One black pen, and only the lines and deep shadows that make the likeness: lit skin stays white paper. Needs a face."/>
                         </ListBox>
 
-                        <TextBlock Style="{StaticResource FieldLabel}" Text="Seed message" Margin="0,16,0,5"/>
+                        <TextBlock x:Name="SeedLabel" Style="{StaticResource FieldLabel}" Text="Seed message" Margin="0,16,0,5"/>
                         <TextBox x:Name="SeedBox" Text="hello" ToolTip="Any text. The same photo with a different message gives a different drawing." TextChanged="SeedBox_TextChanged"/>
 
                         <!-- The few settings that matter most; filled in code -->

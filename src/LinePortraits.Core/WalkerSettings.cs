@@ -3,7 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace LinePortraits.Core;
 
-public enum ColourMode { Mono, Cmyk }
+/// <summary>Mono and CMYK match the photo's tone (the walker); Minimal draws only its lines and deep shadows.</summary>
+public enum ColourMode { Mono, Cmyk, Minimal }
 
 /// <summary>
 /// Every knob the walker exposes. Distances are in working-resolution pixels unless noted.
@@ -110,6 +111,8 @@ public sealed class WalkerSettings
 
     // ---- Colour ---------------------------------------------------------------
     public ColourMode Mode { get; set; } = ColourMode.Mono;
+    /// <summary>0..1, Minimal mode only: from the fewest marks to soft shading on the cheeks as well.</summary>
+    public double MinimalDetail { get; set; } = 0.3;
     /// <summary>0..1: how much grey is moved from C, M, Y into K.</summary>
     public double BlackGeneration { get; set; } = 0.8;
     /// <summary>
@@ -123,6 +126,8 @@ public sealed class WalkerSettings
     // ---- Resolution & output ----------------------------------------------------
     /// <summary>Long side of the working image in px.</summary>
     public int WorkingSize { get; set; } = 1000;
+    /// <summary>The size this mode draws at: Minimal always uses the size its strokes were designed for.</summary>
+    [JsonIgnore] public int DrawingSize => Mode == ColourMode.Minimal ? 1500 : WorkingSize;
     /// <summary>Physical pen line width in mm (used by the preview and SVG).</summary>
     public double PenWidthMm { get; set; } = 0.2;
     public double PaperWidthMm { get; set; } = 210;
